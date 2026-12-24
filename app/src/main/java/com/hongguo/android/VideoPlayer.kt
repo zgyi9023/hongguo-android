@@ -124,6 +124,108 @@ internal data class VideoPlaybackUi(
 internal fun hasBufferForNextEpisode(bufferedAheadMs: Long, remainingMs: Long): Boolean =
     bufferedAheadMs >= 5_000 || (remainingMs > 0 && bufferedAheadMs >= remainingMs)
 
+/**
+ * Detects the "picture frozen, spinner showing, buffered bar still growing" stall seen after
+ * frequent seek-bar drags and rapid episode switches. Two failure shapes are covered:
+ *
+ * 1. Scrubbing mode left enabled outside a drag gesture. Media3 suppresses playback while
+ *    scrubbing (PLAYBACK_SUPPRESSION_REASON_SCRUBBING) yet keeps loading ahead, which matches
+ *    the symptom exactly. The seek bar normally disables it on release/dispose, but a drag
+ *    interrupted by an episode switch or a cancelled gesture can leave it on; the first switch
+ *    then inherits the suppression and only a later rebuild recovers.
+ * 2. A decoder/renderer stall after a seek storm: position frozen while the loader keeps
+ *    buffering well past the playhead.
+ *
+ * Weak-network buffering must not trigger recovery: there the buffered position barely grows
+ * and stays close to the playhead, so both the buffered-ahead and buffered-growth thresholds
+ * stay unmet. Recovery escalates once (seek refresh, then a full source rebuild) and then
+ * stays quiet for that request so it can never loop.
+ */
+internal class PlaybackStallWatchdog {
+    enum class Action { NONE, CLEAR_SCRUBBING, SEEK_REFRESH, REBUILD }
+
+    private var requestId = Long.MIN_VALUE
+    private var scrubLeakSinceMs = -1L
+    private var stallPositionMs = -1L
+    private var stallSinceMs = -1L
+    private var bufferedAtStallStartMs = 0L
+    private var recoveryStage = 0
+
+    fun onSample(
+        nowMs: Long,
+        requestId: Long,
+        positionMs: Long,
+        bufferedPositionMs: Long,
+        durationMs: Long,
+        playbackState: Int,
+        playWhenReady: Boolean,
+        isPlaying: Boolean,
+        seeking: Boolean,
+        gestureHold: Boolean,
+        scrubbingEnabled: Boolean,
+    ): Action {
+        if (requestId != this.requestId) {
+            this.requestId = requestId
+            scrubLeakSinceMs = -1L
+            stallPositionMs = -1L
+            stallSinceMs = -1L
+            recoveryStage = 0
+        }
+        // Scrubbing outside an active drag is always a leak: the UI sets seeking=true before
+        // enabling scrubbing and disables scrubbing before clearing seeking.
+        if (scrubbingEnabled && !seeking) {
+            if (scrubLeakSinceMs < 0) scrubLeakSinceMs = nowMs
+            if (nowMs - scrubLeakSinceMs >= SCRUB_LEAK_GRACE_MS) {
+                scrubLeakSinceMs = -1L
+                stallPositionMs = -1L
+                stallSinceMs = -1L
+                return Action.CLEAR_SCRUBBING
+            }
+        } else {
+            scrubLeakSinceMs = -1L
+        }
+
+        val eligible = playWhenReady && !seeking && !gestureHold && durationMs > 0 &&
+            (playbackState == Player.STATE_BUFFERING ||
+                (playbackState == Player.STATE_READY && !isPlaying))
+        if (!eligible) {
+            stallPositionMs = -1L
+            stallSinceMs = -1L
+            if (isPlaying) recoveryStage = 0
+            return Action.NONE
+        }
+        if (stallSinceMs < 0 || abs(positionMs - stallPositionMs) > POSITION_TOLERANCE_MS) {
+            stallPositionMs = positionMs
+            stallSinceMs = nowMs
+            bufferedAtStallStartMs = bufferedPositionMs
+            return Action.NONE
+        }
+        if (nowMs - stallSinceMs < STALL_TIMEOUT_MS) return Action.NONE
+        val bufferedAheadMs = bufferedPositionMs - positionMs
+        val bufferedGrowthMs = bufferedPositionMs - bufferedAtStallStartMs
+        if (bufferedAheadMs < MIN_BUFFERED_AHEAD_MS && bufferedGrowthMs < MIN_BUFFERED_GROWTH_MS) {
+            // Genuine weak-network buffering: keep waiting, re-check as the buffer grows.
+            return Action.NONE
+        }
+        // Restart the clock for the next escalation stage.
+        stallSinceMs = nowMs
+        bufferedAtStallStartMs = bufferedPositionMs
+        return when (recoveryStage) {
+            0 -> { recoveryStage = 1; Action.SEEK_REFRESH }
+            1 -> { recoveryStage = 2; Action.REBUILD }
+            else -> Action.NONE
+        }
+    }
+
+    private companion object {
+        const val SCRUB_LEAK_GRACE_MS = 700L
+        const val STALL_TIMEOUT_MS = 5_000L
+        const val POSITION_TOLERANCE_MS = 250L
+        const val MIN_BUFFERED_AHEAD_MS = 6_000L
+        const val MIN_BUFFERED_GROWTH_MS = 4_000L
+    }
+}
+
 internal class ActiveMediaSlot(
     val video: PreparedVideo,
     val handle: VideoSourceHandle,
@@ -769,6 +871,11 @@ internal fun rememberVideoPlayback(
         autoPlayNext: Boolean,
         speed: Float = latestSpeed.value,
     ) {
+        // A seek-bar drag interrupted by an episode switch can leave scrubbing mode enabled;
+        // it suppresses playback while buffering keeps growing. Never carry it across items.
+        if (slots.current?.video?.requestId != video?.requestId && active.isScrubbingModeEnabled) {
+            active.setScrubbingModeEnabled(false)
+        }
         if (video == null) {
             if (slots.current == null) return
             slots.frameArmed.set(false)
@@ -934,6 +1041,7 @@ internal fun rememberVideoPlayback(
     LaunchedEffect(player, enabled, keepAliveInBackground) {
         val active = player ?: return@LaunchedEffect
         var lastSavedAt = 0L
+        val stallWatchdog = PlaybackStallWatchdog()
         while (enabled && player === active &&
             (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || keepAliveInBackground)) {
             val slot = slots.current
@@ -943,6 +1051,38 @@ internal fun rememberVideoPlayback(
                 if (snapshot.durationMs > 0) slots.currentDurationMs = snapshot.durationMs
                 ui = snapshot
                 val now = android.os.SystemClock.elapsedRealtime()
+                when (stallWatchdog.onSample(
+                    nowMs = now,
+                    requestId = currentVideo.requestId,
+                    positionMs = snapshot.positionMs,
+                    bufferedPositionMs = snapshot.bufferedPositionMs,
+                    durationMs = snapshot.durationMs,
+                    playbackState = active.playbackState,
+                    playWhenReady = active.playWhenReady,
+                    isPlaying = active.isPlaying,
+                    seeking = latestSeeking.value,
+                    gestureHold = slots.gestureHold,
+                    scrubbingEnabled = active.isScrubbingModeEnabled,
+                )) {
+                    PlaybackStallWatchdog.Action.NONE -> Unit
+                    PlaybackStallWatchdog.Action.CLEAR_SCRUBBING -> {
+                        android.util.Log.w("HGPLAYER", "clearing leaked scrubbing mode at ${snapshot.positionMs}ms")
+                        active.setScrubbingModeEnabled(false)
+                    }
+                    PlaybackStallWatchdog.Action.SEEK_REFRESH -> {
+                        android.util.Log.w("HGPLAYER",
+                            "stall at ${snapshot.positionMs}ms buffered=${snapshot.bufferedPositionMs}ms, seek refresh")
+                        if (active.isScrubbingModeEnabled) active.setScrubbingModeEnabled(false)
+                        active.seekTo(snapshot.positionMs)
+                        active.playWhenReady = true
+                    }
+                    PlaybackStallWatchdog.Action.REBUILD -> {
+                        android.util.Log.w("HGPLAYER",
+                            "stall persists at ${snapshot.positionMs}ms buffered=${snapshot.bufferedPositionMs}ms, rebuilding source")
+                        if (active.isScrubbingModeEnabled) active.setScrubbingModeEnabled(false)
+                        model.onPlaybackStalled(currentVideo.episodeId, currentVideo.requestId, snapshot.positionMs)
+                    }
+                }
                 if (snapshot.isPlaying) model.onPlaybackBuffered(currentVideo.episodeId, currentVideo.requestId,
                     snapshot.bufferedPositionMs - snapshot.positionMs, snapshot.durationMs - snapshot.positionMs)
                 if (snapshot.isPlaying && now - lastSavedAt >= 2_000 && !snapshot.ended) {

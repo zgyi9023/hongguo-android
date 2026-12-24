@@ -302,6 +302,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var resumePreparationOnForeground = false
     private var bufferReadyForPrefetch = false
     private var prefetchAttemptedFor = -1L
+    private var lastStallRebuildEpisodeId: String? = null
+    private var lastStallRebuildAtMs = 0L
     private var homeJob: Job? = null
     private var lastViewedHomeCardId: String? = null
     private var guessPager: GuessFeedPager? = null
@@ -2004,6 +2006,23 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             playEpisode(current.episodePosition, resumeOverrideMs = currentResumePositionMs(current),
                 playWhenReady = current.resumePlayWhenReady)
         }
+    }
+
+    /**
+     * Last-resort recovery from the stall watchdog: the picture froze while buffering kept
+     * growing and a seek refresh did not revive the decoder. Re-prepare the same episode at
+     * the frozen position (progress and watched marks are keyed by episode, so both survive).
+     * At most one rebuild per episode per minute so a genuinely broken source cannot loop.
+     */
+    fun onPlaybackStalled(episodeId: String, requestId: Long, positionMs: Long) {
+        val current = state.value
+        if (!current.playerOpen || current.preparing || current.playbackError != null) return
+        if (!isCurrentVideo(episodeId, requestId) || current.episodePosition < 0) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastStallRebuildEpisodeId == episodeId && now - lastStallRebuildAtMs < 60_000) return
+        lastStallRebuildEpisodeId = episodeId
+        lastStallRebuildAtMs = now
+        playEpisode(current.episodePosition, resumeOverrideMs = positionMs.coerceAtLeast(0), playWhenReady = true)
     }
 
     fun openPlayer() {

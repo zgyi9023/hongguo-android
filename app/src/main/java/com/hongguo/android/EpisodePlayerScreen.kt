@@ -90,6 +90,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1194,19 +1195,30 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 cancelScrub()
             }
         }
+        // Coalesce drag seeks: every move event used to flush the decoder, and a seek storm
+        // (especially with the next episode preloading) can leave hardware HEVC decoders stuck
+        // buffering while the loader keeps downloading. Preview frames at ~8fps are plenty;
+        // the release seek below always commits the exact final position.
+        var lastScrubSeekAtMs by remember(activeVideo?.requestId) { mutableLongStateOf(0L) }
         val onSeekChanged: (Float) -> Unit = { value ->
             if (player != null && activeVideo != null && playback.matchesRequest(activeVideo.requestId)) {
                 seeking = true
                 seekFraction = value
                 if (!player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(true)
-                // Let the end-of-episode action run only on release, never during a drag past the end.
-                player.seekTo((value * duration).toLong().coerceIn(0L, (duration - 1).coerceAtLeast(0)))
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastScrubSeekAtMs >= 120) {
+                    lastScrubSeekAtMs = now
+                    // Let the end-of-episode action run only on release, never during a drag past the end.
+                    player.seekTo((value * duration).toLong().coerceIn(0L, (duration - 1).coerceAtLeast(0)))
+                }
             }
         }
         val onSeekFinished: () -> Unit = {
             val value = seekFraction
-            if (player != null && !player.isReleased && player.isScrubbingModeEnabled) {
-                player.setScrubbingModeEnabled(false)
+            if (player != null && !player.isReleased) {
+                // Always release scrubbing suppression and commit the final position, even if
+                // an interrupted drag already turned scrubbing off through another path.
+                if (player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(false)
                 if (activeVideo != null && value != null && duration > 0 && playback.matchesRequest(activeVideo.requestId)) {
                     val target = (value * duration).toLong().coerceIn(0, duration)
                     player.seekTo(target)
