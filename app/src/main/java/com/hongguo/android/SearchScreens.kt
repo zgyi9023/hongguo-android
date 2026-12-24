@@ -664,8 +664,15 @@ internal const val DramaPosterRatio = 7f / 10f
 @Composable
 internal fun PosterImage(url: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
     if (url.isNotBlank()) {
+        val context = LocalContext.current
+        // 滚动列表/网格共用：关 crossfade（每项入场做透明度动画是滚动掉帧来源之一），
+        // 请求对象按 url 记住，避免每次重组新建 ImageRequest 触发 painter 重新比对。
+        // 解码尺寸由 AsyncImage 按布局约束解析，不全尺寸解码。
+        val request = remember(url) {
+            ImageRequest.Builder(context).data(url).crossfade(false).build()
+        }
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+            model = request,
             contentDescription = null,
             modifier = modifier,
             contentScale = contentScale,

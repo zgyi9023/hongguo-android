@@ -149,7 +149,7 @@ class AccountSecurityDeviceTest {
         assertTrue(OfficialLoginActivity.isOfficialNavigation(Uri.parse("https://hongguoduanju.com/")))
         listOf("http://hongguoduanju.com/", "https://hongguoduanju.com.example.com/",
             "https://hongguoduanju.com@evil.example/", "https://hongguoduanju.com:8443/",
-            "file:///data/data/com.hongguo.android/", "javascript:alert(1)").forEach {
+            "file:///data/data/com.hongguo.hongsanfang/", "javascript:alert(1)").forEach {
             assertFalse(it, OfficialLoginActivity.isOfficialNavigation(Uri.parse(it)))
         }
         assertTrue(OfficialLoginActivity.isAllowedFrameNavigation(Uri.parse("https://verify.example/challenge"), false))

@@ -244,4 +244,82 @@ class LibraryCodecTest {
         assertTrue(isPeriodicSaveDue(1_000L, 11_000L, 10_000L))
         assertTrue(isPeriodicSaveDue(5_000L, 4_000L, 10_000L))
     }
+
+    @Test fun legacyHistorySeedsWatchedThroughLastEpisode() {
+        // 旧版本数据没有已看字段：看到第 8 集，之前都算已看。
+        val json = """{"version":1,"favorites":[],"history":[{"card":{"id":"a","title":"故事","episode_count":30},"episode_id":"ep8","episode_index":8,"position_ms":100,"updated_at":10}]}"""
+        val decoded = LibraryCodec.decodeChecked(json)
+        val entry = decoded.history.single()
+        assertEquals(8, entry.watchedThrough)
+        assertTrue(entry.isWatchedEpisode(1))
+        assertTrue(entry.isWatchedEpisode(8))
+        assertFalse(entry.isWatchedEpisode(9))
+        // 编码后带已看字段，往返不再重复推算；重看靠前的集不抹掉后面的标记。
+        assertEquals(decoded, LibraryCodec.decodeChecked(LibraryCodec.encode(decoded)))
+        val rewatched = LibraryCodec.recordPlayback(decoded, card("a"), "ep3", 3, 0, 20)
+        assertEquals(8, rewatched.history.single().watchedThrough)
+        assertTrue(rewatched.history.single().isWatchedEpisode(8))
+    }
+
+    @Test fun explicitEmptyWatchedIsNotReseededFromProgress() {
+        val original = LibrarySnapshot(history = listOf(entry("a", 10, "ep12", 12, 100)))
+        val encoded = LibraryCodec.encode(original)
+        assertTrue(encoded.contains("watched_through"))
+        assertEquals(0, LibraryCodec.decodeChecked(encoded).history.single().watchedThrough)
+    }
+
+    @Test fun recordingOnlyMarksActuallyPlayedEpisodesAfterSeeding() {
+        // 无存量时直接跳到第 50 集：只标 50，不把前面没看的集误标。
+        var snapshot = LibraryCodec.recordPlayback(LibrarySnapshot(), card("a"), "ep50", 50, 0, 10)
+        var entry = snapshot.history.single()
+        assertEquals(0, entry.watchedThrough)
+        assertEquals(setOf(50), entry.watchedEpisodes)
+        assertFalse(entry.isWatchedEpisode(49))
+        snapshot = LibraryCodec.recordPlayback(snapshot, card("a"), "ep51", 51, 0, 20)
+        assertEquals(setOf(50, 51), snapshot.history.single().watchedEpisodes)
+        // 顺序看完前几集时连续段并入种子上限，集合不膨胀。
+        var sequential = LibrarySnapshot()
+        for (index in 1..3) {
+            sequential = LibraryCodec.recordPlayback(sequential, card("b"), "ep$index", index, 0, index.toLong())
+        }
+        entry = sequential.history.single()
+        assertEquals(3, entry.watchedThrough)
+        assertTrue(entry.watchedEpisodes.isEmpty())
+        // 种子 8 集后先看 10 再补 9，连续段自动合并到 10。
+        val legacy = LibrarySnapshot(history = listOf(
+            entry("c", 10, "ep8", 8).copy(watchedThrough = 8)))
+        val jumped = LibraryCodec.recordPlayback(legacy, card("c"), "ep10", 10, 0, 20)
+        assertEquals(setOf(10), jumped.history.single().watchedEpisodes)
+        val filled = LibraryCodec.recordPlayback(jumped, card("c"), "ep9", 9, 0, 30)
+        assertEquals(10, filled.history.single().watchedThrough)
+        assertTrue(filled.history.single().watchedEpisodes.isEmpty())
+    }
+
+    @Test fun deletingOrClearingHistoryClearsWatchedMarks() {
+        val watched = entry("a", 10, "ep8", 8).copy(watchedThrough = 8, watchedEpisodes = setOf(10))
+        val snapshot = LibrarySnapshot(favorites = listOf(watched), history = listOf(watched))
+        val deleted = LibraryCodec.deleteHistory(snapshot, "a")
+        assertTrue(deleted.history.isEmpty())
+        assertEquals(0, deleted.favorites.single().watchedThrough)
+        assertTrue(deleted.favorites.single().watchedEpisodes.isEmpty())
+        val cleared = LibraryCodec.clearHistory(snapshot)
+        assertTrue(cleared.history.isEmpty())
+        assertEquals(0, cleared.favorites.single().watchedThrough)
+        assertTrue(cleared.favorites.single().watchedEpisodes.isEmpty())
+        // 删掉后重新播放只记新播的集，不被收藏里的旧进度复活种子。
+        val replayed = LibraryCodec.recordPlayback(deleted, card("a"), "ep2", 2, 0, 20)
+        assertEquals(0, replayed.history.single().watchedThrough)
+        assertEquals(setOf(2), replayed.history.single().watchedEpisodes)
+    }
+
+    @Test fun latestHistoryUnionsWatchedMarksAcrossCopies() {
+        val older = entry("a", 10, "ep7", 7).copy(watchedThrough = 5, watchedEpisodes = setOf(7))
+        val newer = entry("a", 20, "ep2", 2).copy(watchedEpisodes = setOf(2))
+        val merged = LibraryCodec.latestHistory(listOf(older, newer)).single()
+        assertEquals(5, merged.watchedThrough)
+        assertEquals(setOf(7), merged.watchedEpisodes)
+        assertTrue(merged.isWatchedEpisode(2))
+        assertTrue(merged.isWatchedEpisode(7))
+        assertFalse(merged.isWatchedEpisode(6))
+    }
 }

@@ -339,6 +339,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var landscapeDragUpdates by remember { mutableStateOf<Channel<LandscapeEpisodeDrag>?>(null) }
     var scrollSyncing by remember { mutableStateOf<Int?>(null) }
     var showEpisodes by rememberSaveable(detail.id) { mutableStateOf(false) }
+    var showSeasons by rememberSaveable(detail.id) { mutableStateOf(false) }
     var popup by rememberSaveable(detail.id, landscape) { mutableStateOf<PlayerPopup?>(null) }
     val showSpeed = popup == PlayerPopup.SPEED
     val showQuality = popup == PlayerPopup.QUALITY
@@ -415,7 +416,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = state.lastTransitionAutomatic || pager.settledPage == selected
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val playerPanelOpen = showEpisodes || popup != null || (landscape && showInfo) || showComments || showMore || showDownloadPicker || pickingTv
+    val playerPanelOpen = showEpisodes || showSeasons || popup != null || (landscape && showInfo) || showComments || showMore || showDownloadPicker || pickingTv
     val sheetOpen = playerPanelOpen || levelControl != null
     val holdActive = doubleSpeedHeld && activeVideo != null && !sheetOpen
     // 长按下滑锁定会话倍速，再次下滑解除。
@@ -693,10 +694,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (accountModel != null) {
             SeasonSelector(detail, state, accountModel) { work ->
                 showEpisodes = false
+                showSeasons = false
                 model.playSeason(detail.id, work)
             }
         }
     }
+    // 选季直达入口只在确认多季时出现，单季剧不占播放界面的位置。
+    val seasonChoices = rememberSeasonChoices(state)
+    val hasSeasonPicker = accountModel != null && seasonChoices.size >= 2
+    val watchedEntry = state.history.firstOrNull { it.card.id == detail.id }
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(active, cloudState?.message) {
         val msg = cloudState?.message ?: return@LaunchedEffect
@@ -1086,6 +1092,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     statusBarInsets = WindowInsets(0, 0, 0, 0),
                     onBack = onPlayerBack,
                     onShowEpisodes = { showEpisodes = true },
+                    onShowSeasons = if (hasSeasonPicker) ({ showSeasons = true }) else null,
                     title = detail.title,
                     onTitle = { showInfo = true },
                     onPictureInPicture = if (pip.supported && activeVideo != null) {
@@ -1267,6 +1274,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 showSpeed = showSpeed,
                 onTitle = { model.showDetailFromPlayer() },
                 onEpisodes = { popup = null; showEpisodes = true },
+                showSeasonPicker = hasSeasonPicker,
+                onSeasons = { popup = null; showSeasons = true },
                 onToggleDanmaku = { model.setDanmakuEnabled(!state.danmaku.enabled) },
                 onSpeed = { popup = if (showSpeed) null else PlayerPopup.SPEED },
             ) {
@@ -1309,11 +1318,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
             EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
+                watchedEntry = watchedEntry,
                 following = following != null, onToggleFollowing = toggleFollowing,
                 newAfter = following?.baseline, seasons = seasons) { index ->
                 showEpisodes = false
                 model.playEpisode(index)
             }
+        }
+        PlayerSidePanel(visible = landscape && showSeasons, onDismiss = { showSeasons = false }, tag = "player_season_panel") {
+            SeasonPickerContent(detail, seasonChoices.size, seasons)
         }
         PlayerSidePanel(visible = landscape && showInfo, onDismiss = { showInfo = false }, tag = "player_info_panel", fromStart = true) {
             DramaInfo(detail, selected, Modifier.weight(1f)) {
@@ -1433,11 +1446,20 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
-                    downloadedEpisodeIds = downloadedEpisodeIds, following = following != null,
+                    downloadedEpisodeIds = downloadedEpisodeIds, watchedEntry = watchedEntry, following = following != null,
                     onToggleFollowing = toggleFollowing, newAfter = following?.baseline, seasons = seasons) { index ->
                     showEpisodes = false
                     model.playEpisode(index)
                 }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+
+    if (showSeasons && !landscape) {
+        ModalBottomSheet(onDismissRequest = { showSeasons = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
+                SeasonPickerContent(detail, seasonChoices.size, seasons)
                 Spacer(Modifier.height(20.dp))
             }
         }
@@ -1750,6 +1772,17 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
     }
 }
 
+/** 选季面板内容：与选集面板共用同一份 SeasonSelector（含待上线季的预约行为）。 */
+@Composable
+private fun SeasonPickerContent(detail: DramaDetail, seasonCount: Int, seasons: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(detail.title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("选季 · 共 $seasonCount 季", color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
+        seasons()
+    }
+}
+
 /**
  * The episode grid, current episode highlighted and scrolled into view. The grid stops at [maxGridHeight], or without
  * one fills whatever height [modifier] gives the chooser.
@@ -1757,6 +1790,7 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
 @Composable
 internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, maxGridHeight: Dp? = null,
                            downloadedEpisodeIds: Set<String> = emptySet(),
+                           watchedEntry: LibraryEntry? = null,
                            following: Boolean = false,
                            onToggleFollowing: (() -> Unit)? = null,
                            newAfter: Int? = null,
@@ -1791,19 +1825,27 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                 val isCached = episode.id in downloadedEpisodeIds
                 val newEpisode = following && newAfter != null && episode.index > newAfter
                 val playing = index == selected
-                Surface(color = if (playing) Orange else Color.White.copy(alpha = .08f), shape = RoundedCornerShape(11.dp),
+                val watched = watchedEntry?.isWatchedEpisode(episode.index) == true
+                Surface(color = when {
+                        playing -> Orange
+                        watched -> Color.White.copy(alpha = .04f)
+                        else -> Color.White.copy(alpha = .08f)
+                    }, shape = RoundedCornerShape(11.dp),
                     modifier = Modifier.height(44.dp).testTag("player_episode_$index")
                         .semantics {
                             this.selected = playing
-                            when {
-                                newEpisode && isCached -> stateDescription = "新集，已缓存"
-                                newEpisode -> stateDescription = "新集"
-                                isCached -> stateDescription = "已缓存"
-                            }
+                            val notes = listOfNotNull(
+                                if (newEpisode) "新集" else null,
+                                if (isCached) "已缓存" else null,
+                                if (watched) "已看" else null,
+                            )
+                            if (notes.isNotEmpty()) stateDescription = notes.joinToString("，")
                         }
                         .clip(RoundedCornerShape(11.dp)).clickable { onChoose(index) }) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("${episode.index}", color = Color.White, fontSize = 14.sp)
+                        Text("${episode.index}",
+                            color = if (watched && !playing) Color.White.copy(alpha = .45f) else Color.White,
+                            fontSize = 14.sp)
                         if (newEpisode) {
                             Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(6.dp)
                                 .clip(CircleShape).background(if (playing) Color.White else Orange))
@@ -1817,6 +1859,12 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                                     .clip(CircleShape)
                                     .background(if (playing) Color.White else StatusOk)
                             )
+                        }
+                        // 已看对勾放右下角，避开左上新集点与右上缓存点；当前集橙色高亮已足够醒目。
+                        if (watched && !playing) {
+                            Icon(AppIcons.Check, null,
+                                Modifier.align(Alignment.BottomEnd).padding(3.dp).size(12.dp),
+                                tint = Color.White.copy(alpha = .45f))
                         }
                     }
                 }
@@ -1833,6 +1881,8 @@ internal fun PlayerTopBar(
     episodeCount: Int,
     onBack: () -> Unit,
     onShowEpisodes: () -> Unit,
+    /** 多季剧才传：选集按钮旁边的选季入口；单季为 null 不显示。 */
+    onShowSeasons: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     statusBarInsets: WindowInsets = WindowInsets.statusBarsIgnoringVisibility,
     cutoutInsets: WindowInsets = WindowInsets.displayCutout,
@@ -1892,6 +1942,14 @@ internal fun PlayerTopBar(
                 modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = if (favorite) "取消收藏" else "收藏" }) {
                 Icon(if (favorite) AppIcons.StarFilled else AppIcons.Star, null,
                     tint = if (favorite) Orange else Color.White, modifier = Modifier.size(24.dp))
+            }
+            if (onShowSeasons != null) {
+                TextButton(onClick = onShowSeasons,
+                    modifier = Modifier.testTag("player_season_picker")
+                        .semantics { contentDescription = "打开选季" }) {
+                    Text("选季", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Icon(AppIcons.ChevronRight, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                }
             }
             Box(Modifier.testTag("player_chapters")) {
                 TextButton(onClick = onShowEpisodes, modifier = Modifier.testTag("player_episode_picker")) {

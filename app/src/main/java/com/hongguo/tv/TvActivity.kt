@@ -196,7 +196,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                         activity.finish()
                     } else {
                         lastExitBackAt = now
-                        Toast.makeText(activity, "再按一次返回键退出有个果", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "再按一次返回键退出红三方", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -282,7 +282,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                         exit = fadeOut(tween(100)),
                     ) {
                         Column {
-                            Text("有个果", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("红三方", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text("电视版", color = TvPalette.Muted, fontSize = 11.5.sp, maxLines = 1)
                         }
                     }

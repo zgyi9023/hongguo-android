@@ -88,6 +88,31 @@ public class DiscoveryPagingTest {
         assertFalse(page.result().hasMore);
     }
 
+    @Test public void emptyBatchWithForwardCursorKeepsScanningInsteadOfEnding() {
+        // Upstream can return an empty batch with has_more=true and an advanced
+        // next_offset (seen in the category list after ~35 cards). That is a gap
+        // to scan past, not the end of the catalogue.
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 18,
+                Arrays.asList("1", "2"), false);
+        assertTrue(page.consume(data(true, 36, "3", "4")));
+        assertTrue(page.consume(data(true, 37)));
+        assertTrue(page.consume(data(true, 55, "5")));
+        assertEquals(Arrays.asList("3", "4", "5"), ids(page.result()));
+        assertEquals(55, page.result().nextSkip);
+        assertTrue(page.result().hasMore);
+    }
+
+    @Test public void emptyOnlyPageStillReportsNoContinuation() {
+        // A whole page of empty batches yields no cards; result() must not claim
+        // hasMore, so the UI merge stops instead of requesting forever.
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(39, 18, null, false);
+        assertTrue(page.consume(data(true, 40)));
+        assertTrue(page.consume(data(true, 41)));
+        assertTrue(page.result().items.isEmpty());
+        assertEquals(41, page.result().nextSkip);
+        assertFalse(page.result().hasMore);
+    }
+
     @Test public void calendarContinuesPastDuplicateAndEmptyPagesWithForwardCursors() {
         Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 1, List.of("1"), false, true);
         assertTrue(page.consume(data(true, 36, "1")));

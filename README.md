@@ -1,3 +1,28 @@
+# 红三方（有个果改版）
+
+> 本仓库是 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)（有个果）的个人改版 Fork，基于上游 commit `47f4438`（v0.9.4-beta.3），按 **GPL-3.0-only** 分发，保留上游 LICENSE、THIRD_PARTY_NOTICES 与来源注释。非官方客户端，与红果短剧及其运营方无隶属关系。以下为原项目 README。
+
+**下载红三方 APK**：[本仓库 Releases](https://github.com/zgyi9023/hongguo-android/releases/latest)（每版附 `update.json` 更新清单与 SHA-256，应用内可检查更新）。分隔线以下为上游原 README，其中的下载链接指向原版「有个果」，与红三方包名/签名不同，不能互相覆盖安装。
+
+改版内容（`hongsanfang` 分支）：
+
+- 应用改名「红三方」，包名改为 `com.hongguo.hongsanfang`，可与原版共存安装、数据独立；应用内更新检查指向本仓库发布页（[zgyi9023/hongguo-android](https://github.com/zgyi9023/hongguo-android)），每版 Release 附 `update.json` 清单，清单校验包名只接受红三方自己的更新包。
+- 选集已看标记：播放页与详情页选集网格中，已看集变暗并带对勾；存量按观看进度推算（看到第几集、之前算已看），之后实际播过的逐集记录，删/清历史时标记同步清除。
+- 选季按钮：播放界面选集按钮旁新增「选季」（竖屏底栏、横屏顶栏），多季剧才显示，待上线季预约保留。
+- 滚动优化：release + R8 优化构建，列表封面关闭淡入动画。
+- 新图标：借官方播放环轮廓，底色改为红→橙→粉渐变（去绿），环下加三点代表「三」，与官方图标区分。
+- 发现页分类分页修复：默认排序改为热度（原「最新上架」上游池子仅约 35 部），空批次且游标前进时继续续扫，不再两页就「已经到底了」。
+
+构建（JDK 17/21 + Android SDK 36）：
+
+```bash
+./gradlew :app:assembleRelease -PhongsanfangRelease=true
+```
+
+该属性使 release 使用本机 debug 密钥签名并开启 R8 优化压缩；自行构建的签名与发布包不同，无法覆盖安装发布包，需先卸载（数据会清除）或始终用同一把密钥构建。
+
+---
+
 <div align="center">
 
 <img src="docs/images/logo.png" width="112" alt="有个果 logo">

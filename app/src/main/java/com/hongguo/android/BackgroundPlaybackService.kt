@@ -108,7 +108,7 @@ class BackgroundPlaybackService : Service() {
                 pendingStart = null
                 val desired = requestedNotification
                 // A canceled request still has to enter the foreground before it can stop.
-                val notification = desired ?: initial ?: PlaybackNotification("有个果", "", false, false, false, "", 0L, 0L, 1f)
+                val notification = desired ?: initial ?: PlaybackNotification("红三方", "", false, false, false, "", 0L, 0L, 1f)
                 if (publish(notification, starting = true) && desired != null) {
                     running = this
                 } else {
@@ -252,7 +252,7 @@ class BackgroundPlaybackService : Service() {
             this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(contentPending)

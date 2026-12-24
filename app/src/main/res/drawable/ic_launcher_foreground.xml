@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 红三方图标前景：白色播放环（借官方轮廓）+ 底部三点（「三」）；环与点均在自适应图标安全区内，圆/圆角方/水滴遮罩下不裁切 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#E8463F" android:fillType="evenOdd" android:pathData="M34,58 A20,20 0 1,1 74,58 A20,20 0 1,1 34,58 Z M50.75,50.31 Q48.50,49.00 48.50,51.60 L48.50,64.40 Q48.50,67.00 50.75,65.69 L61.75,59.31 Q64.00,58.00 61.75,56.69 Z" />
-    <path android:fillColor="#E8463F" android:pathData="M55,37 C55,29.5 60.5,25 68.5,25 C68.5,32.5 63,37 55,37 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M47.36,29.82 Q34.00,23.00 34.00,38.00 L34.00,56.00 Q34.00,71.00 47.36,64.18 L67.64,53.82 Q81.00,47.00 67.64,40.18 L47.36,29.82 Z M54.10,39.44 Q48.00,36.00 48.00,43.00 L48.00,51.00 Q48.00,58.00 54.10,54.56 L61.40,50.44 Q67.50,47.00 61.40,43.56 L54.10,39.44 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M40.80,83.00 A2.70,2.70 0 1,1 46.20,83.00 A2.70,2.70 0 1,1 40.80,83.00 Z M50.70,83.00 A3.30,3.30 0 1,1 57.30,83.00 A3.30,3.30 0 1,1 50.70,83.00 Z M61.80,83.00 A2.70,2.70 0 1,1 67.20,83.00 A2.70,2.70 0 1,1 61.80,83.00 Z" />
 </vector>

@@ -513,9 +513,9 @@ private fun ComponentActivity.storedThemePalette(): HongguoPalette {
 private fun BrandHeader() {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Minimal red-fruit brand mark, shared with the launcher icon (res/drawable/ic_logo.xml, vector).
+        // 红三方品牌标记（红渐变播放环 + 三点），与启动图标同源（res/drawable/ic_logo.xml，矢量）。
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
-        Text("有个果", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text("红三方", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
     }
 }
 

@@ -57,7 +57,7 @@ class OfflineDownloadService : Service() {
                 val desired = requestedState
                 val notification = desired ?: initial ?: DownloadNotificationState(
                     title = "正在准备离线下载",
-                    subtitle = "有个果",
+                    subtitle = "红三方",
                     progressPercent = null,
                     activeCount = 0,
                     queuedCount = 0,
@@ -118,7 +118,7 @@ class OfflineDownloadService : Service() {
             this, 4901, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(state.title)
             .setContentText(state.subtitle)
             .setContentIntent(contentPending)

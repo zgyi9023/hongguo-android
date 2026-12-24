@@ -11,8 +11,15 @@ data class LibraryEntry(
     val positionMs: Long = 0,
     val updatedAt: Long = 0,
     val completed: Boolean = false,
+    /** 存量种子：第 1..watchedThrough 集按旧进度推算为已看；之后实际播过的集记在 [watchedEpisodes]。 */
+    val watchedThrough: Int = 0,
+    val watchedEpisodes: Set<Int> = emptySet(),
 ) {
     val seriesCompleted: Boolean get() = completed && card.episodeCount > 0 && episodeIndex >= card.episodeCount
+
+    /** 选集网格的已看标记；重看靠前的集不会抹掉后面已记录的标记。 */
+    fun isWatchedEpisode(index: Int): Boolean =
+        index > 0 && (index <= watchedThrough || index in watchedEpisodes)
     internal val hasKnownTitle: Boolean get() = card.title.isNotBlank() && !placeholderTitle.matches(card.title)
 
     internal fun backfillCard(previous: LibraryEntry): LibraryEntry = copy(card = card.copy(
@@ -38,6 +45,8 @@ object LibraryCodec {
     const val MAX_ENTRIES = 200
     private const val MAX_JSON_CHARS = 4 * 1024 * 1024
     private const val MAX_ID_CHARS = 128
+    private const val MAX_EPISODE_INDEX = 100_000
+    private const val MAX_WATCHED_EPISODES = 10_000
 
     fun decode(json: String?): LibrarySnapshot {
         return try { decodeChecked(json, strictLists = false) } catch (_: Exception) { LibrarySnapshot() }
@@ -88,6 +97,8 @@ object LibraryCodec {
                 episodeIndex = last.episodeIndex,
                 positionMs = last.positionMs,
                 completed = last.completed,
+                watchedThrough = last.watchedThrough,
+                watchedEpisodes = last.watchedEpisodes,
             )
         }
         return snapshot.copy(favorites = favorites, history = history)
@@ -133,7 +144,7 @@ object LibraryCodec {
                 newest[id] = entry
                 continue
             }
-            val merged = first.backfillCard(entry)
+            val merged = first.backfillCard(entry).withWatchedUnion(entry)
             // Old caches omit completion. A confirmed duplicate of the same observation can supply it.
             val completed = entry.completed && entry.episodeId.isNotEmpty() && entry.episodeId == first.episodeId &&
                 entry.updatedAt == first.updatedAt && entry.positionMs == first.positionMs
@@ -154,7 +165,8 @@ object LibraryCodec {
         val last = current.history.firstOrNull { it.card.id == clean.id }
         val timestamp = maxOf(now.coerceAtLeast(0), current.favorites.maxOfOrNull { it.updatedAt } ?: 0)
         val entry = LibraryEntry(clean, last?.episodeId.orEmpty(), last?.episodeIndex ?: 0,
-            last?.positionMs ?: 0, timestamp, last?.completed ?: false)
+            last?.positionMs ?: 0, timestamp, last?.completed ?: false,
+            last?.watchedThrough ?: 0, last?.watchedEpisodes.orEmpty())
         return normalize(current.copy(favorites = listOf(entry) + current.favorites))
     }
 
@@ -171,7 +183,19 @@ object LibraryCodec {
         val clean = normalizedCard(card) ?: return current
         val episode = id(episodeId) ?: return current
         val timestamp = maxOf(now.coerceAtLeast(0), current.history.firstOrNull()?.updatedAt ?: 0)
-        val entry = LibraryEntry(clean, episode, episodeIndex.coerceAtLeast(0), positionMs.coerceAtLeast(0), timestamp)
+        val index = episodeIndex.coerceAtLeast(0)
+        // 已看记录只从旧历史条目继承：旧数据没有已看字段时，用旧进度作种子（该集及之前算已看）；
+        // 之后只逐集追加实际播过的集，跳集不会把中间没看的集误标。收藏里的副本不作种子，
+        // 避免删掉历史后又被收藏的旧进度复活标记。
+        val previous = current.history.firstOrNull { it.card.id == clean.id }
+        val seedThrough = when {
+            previous == null -> 0
+            previous.watchedThrough > 0 || previous.watchedEpisodes.isNotEmpty() -> previous.watchedThrough
+            else -> previous.episodeIndex
+        }
+        val watched = cleanWatched(seedThrough, previous?.watchedEpisodes.orEmpty() + index)
+        val entry = LibraryEntry(clean, episode, index, positionMs.coerceAtLeast(0), timestamp,
+            watchedThrough = watched.first, watchedEpisodes = watched.second)
         return normalize(current.copy(
             favorites = current.favorites.map {
                 if (it.card.id != clean.id) it else entry.copy(updatedAt = it.updatedAt)
@@ -215,10 +239,21 @@ object LibraryCodec {
     internal fun deleteHistory(snapshot: LibrarySnapshot, cardId: String): LibrarySnapshot {
         val current = normalize(snapshot)
         val clean = id(cardId) ?: return current
-        return current.copy(history = current.history.filterNot { it.card.id == clean })
+        // 删历史同时清掉该剧的已看标记；收藏条目保留，但不留已看副本。
+        return current.copy(
+            favorites = current.favorites.map {
+                if (it.card.id == clean) it.copy(watchedThrough = 0, watchedEpisodes = emptySet()) else it
+            },
+            history = current.history.filterNot { it.card.id == clean },
+        )
     }
 
-    internal fun clearHistory(snapshot: LibrarySnapshot): LibrarySnapshot = normalize(snapshot).copy(history = emptyList())
+    internal fun clearHistory(snapshot: LibrarySnapshot): LibrarySnapshot = normalize(snapshot).let { current ->
+        current.copy(
+            favorites = current.favorites.map { it.copy(watchedThrough = 0, watchedEpisodes = emptySet()) },
+            history = emptyList(),
+        )
+    }
 
     internal fun hideHistory(snapshot: LibrarySnapshot, entry: LibraryEntry, now: Long): LibrarySnapshot {
         val current = deleteHistory(snapshot, entry.card.id)
@@ -258,9 +293,23 @@ object LibraryCodec {
             episodeCount = nonNegativeLong(card["episode_count"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
             summary = string(card["summary"], 4000),
         )
-        LibraryEntry(metadata, episode,
-            nonNegativeLong(row["episode_index"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-            nonNegativeLong(row["position_ms"]), nonNegativeLong(row["updated_at"]), row["completed"] == true)
+        val episodeIndex = nonNegativeLong(row["episode_index"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        // 旧版本数据没有已看字段：按用户选定的方式用进度作种子，看到第几集、之前都算已看。
+        // 新版本始终写出这两个字段（哪怕为 0/空），不会被误当旧数据重复推算。
+        val legacy = !row.containsKey("watched_through") && !row.containsKey("watched_episodes")
+        val watchedThrough = if (legacy) {
+            if (episode.isEmpty()) 0 else episodeIndex
+        } else {
+            nonNegativeLong(row["watched_through"]).coerceAtMost(MAX_EPISODE_INDEX.toLong()).toInt()
+        }
+        val watchedEpisodes = Json.optArr(row["watched_episodes"])
+            .mapNotNull { value ->
+                nonNegativeLong(value, -1).takeIf { it in 1..MAX_EPISODE_INDEX.toLong() }?.toInt()
+            }.toSet()
+        val watched = cleanWatched(watchedThrough, watchedEpisodes)
+        LibraryEntry(metadata, episode, episodeIndex,
+            nonNegativeLong(row["position_ms"]), nonNegativeLong(row["updated_at"]), row["completed"] == true,
+            watched.first, watched.second)
     }
 
     private fun normalizedEntries(entries: List<LibraryEntry>): List<LibraryEntry> {
@@ -268,6 +317,7 @@ object LibraryCodec {
         entries.forEach { raw ->
             val card = normalizedCard(raw.card) ?: return@forEach
             val episode = if (raw.episodeId.isEmpty()) "" else id(raw.episodeId) ?: return@forEach
+            val watched = cleanWatched(raw.watchedThrough, raw.watchedEpisodes)
             val entry = raw.copy(
                 card = card,
                 episodeId = episode,
@@ -275,6 +325,8 @@ object LibraryCodec {
                 positionMs = if (episode.isEmpty()) 0 else raw.positionMs.coerceAtLeast(0),
                 updatedAt = raw.updatedAt.coerceAtLeast(0),
                 completed = episode.isNotEmpty() && raw.completed,
+                watchedThrough = watched.first,
+                watchedEpisodes = watched.second,
             )
             val previous = byId[card.id]
             if (previous == null || entry.updatedAt > previous.updatedAt) byId[card.id] = entry
@@ -297,7 +349,26 @@ object LibraryCodec {
         "episode_index" to entry.episodeIndex,
         "position_ms" to entry.positionMs,
         "updated_at" to entry.updatedAt,
+        // 始终写出，哪怕为 0/空：与旧版本数据区分，避免下次读取又按进度推算种子。
+        "watched_through" to entry.watchedThrough,
+        "watched_episodes" to entry.watchedEpisodes.sorted(),
     ).apply { if (entry.completed) put("completed", true) }
+
+    /** 已看集合的规范形：去掉种子范围内的重复集，并把连续段并入种子上限，控制持久化体积。 */
+    private fun cleanWatched(through: Int, episodes: Set<Int>): Pair<Int, Set<Int>> {
+        var limit = through.coerceIn(0, MAX_EPISODE_INDEX)
+        val rest = episodes.filterTo(sortedSetOf()) { it in 1..MAX_EPISODE_INDEX && it > limit }
+        while (rest.remove(limit + 1)) limit++
+        return limit to rest.take(MAX_WATCHED_EPISODES).toSet()
+    }
+
+    private fun LibraryEntry.withWatchedUnion(other: LibraryEntry): LibraryEntry {
+        val watched = cleanWatched(
+            maxOf(watchedThrough, other.watchedThrough),
+            watchedEpisodes + other.watchedEpisodes,
+        )
+        return copy(watchedThrough = watched.first, watchedEpisodes = watched.second)
+    }
 
     private fun id(value: Any?): String? {
         val text = (value as? String)?.trim() ?: return null

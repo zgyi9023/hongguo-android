@@ -1246,7 +1246,9 @@ class AccountRepository internal constructor(
         }
         fun historyEntry(progress: CloudProgress) = LibraryEntry(card(progress.series, progress.episodeCount), progress.episodeId,
             progress.episodeIndex.coerceIn(0, Int.MAX_VALUE - 1) + 1, progress.position.coerceAtLeast(0), progress.updatedAt.coerceAtLeast(0),
-            completed = progress.duration > 0 && progress.position >= progress.duration)
+            completed = progress.duration > 0 && progress.position >= progress.duration,
+            // 云端只有最后进度：与旧本机数据一样按进度推算已看种子，本地逐集记录合并时取并集。
+            watchedThrough = progress.episodeIndex.coerceIn(0, Int.MAX_VALUE - 1) + 1)
         fun favoriteEntry(favorite: CloudFavorite) = LibraryEntry(card(favorite.series), updatedAt = favorite.collectedAt.coerceAtLeast(0))
         fun likeEntry(like: CloudLike) = LibraryEntry(card(like.series), updatedAt = like.likedAt.coerceAtLeast(0))
         /** Release texts of upcoming reservations; short, single-line platform text only. */

@@ -114,6 +114,9 @@ internal fun PortraitPlayerBottomBar(
     showSpeed: Boolean,
     onTitle: () -> Unit,
     onEpisodes: () -> Unit,
+    /** 多季剧才为 true：选集按钮旁边加选季入口，选集按钮靠 weight 自动收窄。 */
+    showSeasonPicker: Boolean = false,
+    onSeasons: () -> Unit = {},
     onToggleDanmaku: () -> Unit,
     onSpeed: () -> Unit,
     seekBar: @Composable () -> Unit,
@@ -171,6 +174,22 @@ internal fun PortraitPlayerBottomBar(
                     if (!showCount || available >= 156.dp) {
                         Icon(AppIcons.ExpandLess, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .8f))
                     }
+                }
+            }
+            if (showSeasonPicker) {
+                Row(
+                    Modifier.testTag("player_season_picker")
+                        .clickable(role = Role.Button, onClickLabel = "打开选季", onClick = onSeasons)
+                        .semantics { contentDescription = "选季" }
+                        .padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = .12f))
+                        .heightIn(min = 40.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text("选季", color = Color.White, fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1)
+                    Icon(AppIcons.ExpandLess, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .8f))
                 }
             }
             if (!offline) {

@@ -272,6 +272,7 @@ private fun CinemaDetailContent(
             detailEpisodes(
                 detail = detail,
                 episodePosition = state.episodePosition,
+                watchedEntry = state.history.firstOrNull { it.card.id == detail.id },
                 newAfter = following?.baseline,
                 range = range,
                 reverseOrder = reverseOrder,
@@ -739,6 +740,7 @@ private fun DetailSummary(
 private fun LazyListScope.detailEpisodes(
     detail: DramaDetail,
     episodePosition: Int,
+    watchedEntry: LibraryEntry?,
     newAfter: Int?,
     range: Int,
     reverseOrder: Boolean,
@@ -829,17 +831,33 @@ private fun LazyListScope.detailEpisodes(
                 val selected = episodePosition == index
                 val cached = detail.episodes[index].id in downloadedEpisodeIds
                 val newEpisode = newAfter != null && detail.episodes[index].index > newAfter
+                val watched = watchedEntry?.isWatchedEpisode(detail.episodes[index].index) == true
                 Surface(
                     onClick = { onPlay(index) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (selected) Orange else Cream,
+                    color = when {
+                        selected -> Orange
+                        watched -> Cream.copy(alpha = .55f)
+                        else -> Cream
+                    },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index")
-                        .semantics { if (newEpisode) stateDescription = if (cached) "新集，已缓存" else "新集" },
+                        .semantics {
+                            val notes = listOfNotNull(
+                                if (newEpisode) "新集" else null,
+                                if (cached) "已缓存" else null,
+                                if (watched) "已看" else null,
+                            )
+                            if (notes.isNotEmpty()) stateDescription = notes.joinToString("，")
+                        },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = "${detail.episodes[index].index}",
-                            color = if (selected) OnOrange else Ink,
+                            color = when {
+                                selected -> OnOrange
+                                watched -> Muted
+                                else -> Ink
+                            },
                             fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
@@ -857,6 +875,12 @@ private fun LazyListScope.detailEpisodes(
                                     .clip(CircleShape)
                                     .background(if (selected) OnOrange else StatusOk)
                             )
+                        }
+                        // 已看对勾放右下角，避开左上新集点与右上缓存点；当前集橙色高亮已足够醒目。
+                        if (watched && !selected) {
+                            Icon(AppIcons.Check, null,
+                                Modifier.align(Alignment.BottomEnd).padding(3.dp).size(12.dp),
+                                tint = Muted)
                         }
                     }
                 }
@@ -974,7 +998,8 @@ internal fun CastSection(cast: List<CastMember>) {
                     ) {
                         if (member.avatar.isNotBlank()) {
                             AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(member.avatar).crossfade(true).build(),
+                                // 横向滚动的演职员头像：直接传 url，免 crossfade 动画与每项新建请求。
+                                model = member.avatar,
                                 contentDescription = member.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize().clip(CircleShape),

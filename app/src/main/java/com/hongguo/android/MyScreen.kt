@@ -535,7 +535,7 @@ private fun MyMainMenuCard(
                     updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
                     ready -> "v${update.versionName} 已下载就绪 · 点此安装"
                     update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                    else -> "有个果 v${BuildConfig.VERSION_NAME} · 检查更新"
+                    else -> "红三方 v${BuildConfig.VERSION_NAME} · 检查更新"
                 },
                 icon = AppIcons.Info,
                 tag = "my_about",
@@ -1838,7 +1838,7 @@ internal fun AboutSoftwareScreen(
                     Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("有个果", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("红三方", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Android ${BuildConfig.VERSION_NAME}（Build ${BuildConfig.VERSION_CODE}）",
                         color = Muted,
@@ -1882,7 +1882,7 @@ internal fun AboutSoftwareScreen(
                                 updateState.downloadedFile != null && update != null -> "v${update.versionName} 已校验就绪，点此安装"
                                 updateState.checking -> "正在检查新版本…"
                                 update != null -> "发现新版 v${update.versionName}，点此下载"
-                                else -> "当前已是最新版本"
+                                else -> "当前 v${BuildConfig.VERSION_NAME}，点此检查"
                             },
                             color = Muted,
                             fontSize = 12.sp,
@@ -1933,7 +1933,7 @@ internal fun AboutSoftwareScreen(
 
                 SettingSwitch(
                     title = "启动时检查更新",
-                    subtitle = "后台静默检查，下载与安装仍需确认",
+                    subtitle = "启动后自动检查红三方新版本",
                     checked = updateState.automaticChecksEnabled,
                     tag = "settings_auto_update",
                     onChange = updateModel::setAutomaticChecksEnabled,
@@ -2005,6 +2005,27 @@ internal fun AboutSoftwareScreen(
                 ) {
                     Text("开源项目与发布页", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(BuildConfig.UPDATE_REPOSITORY, color = Muted, fontSize = 12.sp)
+                }
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/OOIUa/hongguo-android")),
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("上游项目", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("OOIUa/hongguo-android", color = Muted, fontSize = 12.sp)
                 }
                 HorizontalDivider(
                     color = Line.copy(alpha = 0.55f),

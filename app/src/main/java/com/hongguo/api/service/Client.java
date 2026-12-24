@@ -1216,7 +1216,11 @@ public final class Client {
         select.put("category_dim_role", toIds(opts.get("setting"), FILTER_CATE));
         select.put("category_dim_epoch", toIds(opts.get("background"), FILTER_CATE));
         List<Object> sortIds = toIds(opts.get("sort"), FILTER_SORT);
-        select.put("sort", sortIds.isEmpty() ? new ArrayList<>(Arrays.asList("online_time")) : sortIds);
+        // No explicit sort: browse by heat. The upstream online_time pool runs dry after
+        // roughly 40 records (empty page, has_more still true), which made the category
+        // list hit "已经到底了" after two pages; hot_score pages normally. Callers that
+        // really want latest (calendar/latest) pass online_time explicitly.
+        select.put("sort", sortIds.isEmpty() ? new ArrayList<>(Arrays.asList("hot_score")) : sortIds);
         select.put("gender", toIds(opts.get("gender"), FILTER_GENDER));
         select.put("creation_status", toIds(opts.get("status"), FILTER_STATUS));
         select.put("online_time", toIds(opts.get("days"), FILTER_DAYS));
@@ -1292,9 +1296,13 @@ public final class Client {
             List<Object> raw = data == null ? java.util.Collections.emptyList() : Json.optArr(data.get("video_data"));
             boolean upstreamMore = data == null || Json.optBool(data.get("has_more"), true);
             if (raw.isEmpty()) {
-                hasMore = calendar && upstreamMore && takeDeclaredCursor(data);
+                // An empty batch is not the end while upstream says has_more and its
+                // cursor still advances: keep scanning (bounded by the caller's
+                // 4-request cap, and a whole page without additions stops the UI).
+                // A stationary cursor or explicit has_more=false still ends here.
+                hasMore = upstreamMore && takeDeclaredCursor(data);
                 retryNeeded = calendar && upstreamMore && !hasMore;
-                return hasMore;
+                return hasMore && items.size() < limit;
             }
             int consumed = 0;
             int todayCount = 0;

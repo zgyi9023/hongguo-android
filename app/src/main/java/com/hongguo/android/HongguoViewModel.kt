@@ -1079,7 +1079,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
 
     private fun castTitle(): String {
         val current = state.value
-        val detail = current.detail ?: return "有个果"
+        val detail = current.detail ?: return "红三方"
         val episode = detail.episodes.getOrNull(current.episodePosition) ?: return detail.title
         return "${detail.title} · 第 ${episode.index} 集"
     }

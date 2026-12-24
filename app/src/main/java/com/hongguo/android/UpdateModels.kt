@@ -26,7 +26,8 @@ data class AppUpdate(
 object UpdateManifestCodec {
     const val MAX_MANIFEST_BYTES = 128 * 1024
     const val MAX_APK_BYTES = 150L * 1024 * 1024
-    private const val APPLICATION_ID = "com.hongguo.android"
+    // 改版包名：官方更新清单的 applicationId 与此不一致会被拒绝，避免把官方包当更新装进来。
+    private const val APPLICATION_ID = "com.hongguo.hongsanfang"
 
     fun parse(json: String, expectedRepository: String): AppUpdate {
         val repository = validatedRepository(expectedRepository)

@@ -8,23 +8,27 @@ android {
     namespace = "com.hongguo.android"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.hongguo.android"
+        // 改版与原版共存：只改 applicationId，namespace/源码包名保持 com.hongguo.android 不动。
+        applicationId = "com.hongguo.hongsanfang"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("appVersionCode").orElse("67").get().toInt()
-        versionName = providers.gradleProperty("appVersionName").orElse("0.9.4-beta.3").get()
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"OOIUa/hongguo-android\"")
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json\"")
+        versionCode = providers.gradleProperty("appVersionCode").orElse("72").get().toInt()
+        versionName = providers.gradleProperty("appVersionName").orElse("0.9.4-beta.3-hongsanfang.5").get()
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"zgyi9023/hongguo-android\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/zgyi9023/hongguo-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "com.hongguo.android.HongguoTestRunner"
     }
     buildTypes {
         release {
             // Only the opt-in distribution build uses the historical installation certificate.
             val distribution = providers.gradleProperty("useDistributionSigning").orNull == "true"
-            if (distribution) signingConfig = signingConfigs.getByName("debug")
+            // 红三方优化版：-PhongsanfangRelease=true 时用同一把 debug 密钥签名
+            // （保证覆盖安装已装的 debug 版并保留数据），同时开启 R8 优化压缩。
+            val hongsanfangRelease = providers.gradleProperty("hongsanfangRelease").orNull == "true"
+            if (distribution || hongsanfangRelease) signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
-            isMinifyEnabled = !distribution
-            isShrinkResources = !distribution
+            isMinifyEnabled = !distribution || hongsanfangRelease
+            isShrinkResources = !distribution || hongsanfangRelease
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
