@@ -12,8 +12,8 @@ android {
         applicationId = "com.hongguo.hongsanfang"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("appVersionCode").orElse("72").get().toInt()
-        versionName = providers.gradleProperty("appVersionName").orElse("0.9.4-beta.3-hongsanfang.5").get()
+        versionCode = providers.gradleProperty("appVersionCode").orElse("73").get().toInt()
+        versionName = providers.gradleProperty("appVersionName").orElse("0.9.4-beta.3-hongsanfang.6").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"zgyi9023/hongguo-android\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/zgyi9023/hongguo-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "com.hongguo.android.HongguoTestRunner"

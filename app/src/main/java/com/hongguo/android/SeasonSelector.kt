@@ -2,6 +2,7 @@
 package com.hongguo.android
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,10 +45,12 @@ internal fun SeasonSelector(
     state: HongguoUiState,
     accountModel: AccountViewModel,
     dark: Boolean = true,
+    browsingId: String? = null,
+    onCurrent: (() -> Unit)? = null,
     onPlay: (RelatedWork) -> Unit,
 ) {
     if (state.detail?.id != detail.id) return
-    SeasonRow(detail.id, rememberSeasonChoices(state), accountModel, dark, onPlay)
+    SeasonRow(detail.id, rememberSeasonChoices(state), accountModel, dark, browsingId, onCurrent, onPlay)
 }
 
 @Composable
@@ -66,6 +69,8 @@ internal fun SeasonRow(
     choices: List<SeasonChoice>,
     accountModel: AccountViewModel,
     dark: Boolean = true,
+    browsingId: String? = null,
+    onCurrent: (() -> Unit)? = null,
     onPlay: (RelatedWork) -> Unit,
 ) {
     if (choices.isEmpty()) return
@@ -79,7 +84,11 @@ internal fun SeasonRow(
                 if (work != null && work.upcoming) {
                     UpcomingSeason(choice.number, work, accountModel, dark)
                 } else {
-                    SeasonButton(choice.number, dark, current = work == null) {
+                    SeasonButton(
+                        choice.number, dark, current = work == null,
+                        browsing = work != null && work.series.id == browsingId,
+                        onCurrent = onCurrent,
+                    ) {
                         if (work != null) onPlay(work)
                     }
                 }
@@ -111,6 +120,8 @@ private fun SeasonButton(
     number: Int,
     dark: Boolean,
     current: Boolean = false,
+    browsing: Boolean = false,
+    onCurrent: (() -> Unit)? = null,
     action: ReservationAction? = null,
     release: String = "",
     onClick: () -> Unit,
@@ -118,20 +129,26 @@ private fun SeasonButton(
     val shape = RoundedCornerShape(12.dp)
     val background = when {
         current -> Orange
+        browsing -> Orange.copy(alpha = .22f)
         dark -> Color.White.copy(alpha = .10f)
         else -> CardSurface
     }
     val text = when {
         current -> OnOrange
+        browsing -> if (dark) PlayerOverlayAccent else AccentInk
         dark -> Color.White
         else -> Ink
     }
-    val click = if (current) Modifier else Modifier.focusProperties { canFocus = action?.enabled != false }
+    // With onCurrent (TV browse mode) the playing season stays focusable so the
+    // user can return the episode grid to it; phone keeps it inert.
+    val click = if (current && onCurrent == null) Modifier else Modifier.focusProperties { canFocus = action?.enabled != false }
         .reservationFocus(shape)
         .clickable(enabled = action?.enabled != false, role = Role.Button,
-            onClickLabel = action?.label ?: "播放第${number}季", onClick = onClick)
+            onClickLabel = action?.label ?: if (current) "回到第${number}季" else "浏览第${number}季",
+            onClick = { if (current) onCurrent?.invoke() else onClick() })
     Row(
         Modifier.testTag("season_$number").clip(shape).background(background)
+            .then(if (browsing) Modifier.border(1.5.dp, Orange, shape) else Modifier)
             .semantics(mergeDescendants = true) { selected = current }
             .then(click).heightIn(min = 46.dp).padding(horizontal = 14.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,

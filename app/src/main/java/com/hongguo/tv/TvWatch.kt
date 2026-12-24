@@ -58,7 +58,10 @@ import com.hongguo.android.*
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,6 +81,60 @@ internal fun TvWatch(state: HongguoUiState, model: HongguoViewModel, account: Ac
 
 /* ==================== Immersive Cinema Drama Detail ==================== */
 
+/**
+ * TV season browsing (same rule as Mac): tapping a season only loads and shows
+ * that season's episodes; playback switches only when an episode is tapped.
+ */
+private class SeasonBrowseState(
+    private val model: HongguoViewModel,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+) {
+    var work by mutableStateOf<RelatedWork?>(null)
+        private set
+    var detail by mutableStateOf<DramaDetail?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var job: Job? = null
+
+    fun browse(target: RelatedWork) {
+        if (work?.series?.id == target.series.id && detail != null) return
+        work = target
+        detail = null
+        error = null
+        loading = true
+        job?.cancel()
+        job = scope.launch {
+            try {
+                val loaded = model.seasonDetail(target)
+                if (work?.series?.id == target.series.id) detail = loaded
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (work?.series?.id == target.series.id) error = "这一季加载失败，再点一次重试"
+            } finally {
+                if (work?.series?.id == target.series.id) loading = false
+            }
+        }
+    }
+
+    fun clear() {
+        job?.cancel()
+        work = null
+        detail = null
+        error = null
+        loading = false
+    }
+}
+
+@Composable
+private fun rememberSeasonBrowse(model: HongguoViewModel, key: String): SeasonBrowseState {
+    val scope = rememberCoroutineScope()
+    return remember(key) { SeasonBrowseState(model, scope) }
+}
+
 @Composable
 private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val card = state.selectedCard ?: return
@@ -86,8 +143,10 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
     val current = episodes.getOrNull(state.episodePosition)
     var chooser by rememberSaveable { mutableStateOf(false) }
     var inlineGroup by rememberSaveable(card.id) { mutableIntStateOf(0) }
-    LaunchedEffect(state.episodePosition, episodes.size) {
-        if (episodes.isNotEmpty() && state.episodePosition in episodes.indices) {
+    val browse = rememberSeasonBrowse(model, card.id)
+    LaunchedEffect(browse.detail?.id) { if (browse.detail != null) inlineGroup = 0 }
+    LaunchedEffect(state.episodePosition, episodes.size, browse.work) {
+        if (browse.work == null && episodes.isNotEmpty() && state.episodePosition in episodes.indices) {
             inlineGroup = state.episodePosition / 20
         }
     }
@@ -252,12 +311,16 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                 }
             }
 
-            // Inline quick episodes & seasons so users can jump straight to any episode without a modal
+            // Inline quick episodes & seasons so users can jump straight to any episode without a modal.
+            // Tapping a season only browses its episodes; tapping an episode plays it.
             if (detail != null && episodes.isNotEmpty()) {
-                val totalGroups = (episodes.size + 19) / 20
+                val shownDetail = browse.detail ?: detail
+                val shownEpisodes = shownDetail.episodes
+                val watchedEntry = state.history.firstOrNull { it.card.id == shownDetail.id }
+                val totalGroups = (shownEpisodes.size + 19) / 20
                 val safeGroup = inlineGroup.coerceIn(0, (totalGroups - 1).coerceAtLeast(0))
                 val start = safeGroup * 20
-                val end = minOf(start + 20, episodes.size)
+                val end = minOf(start + 20, shownEpisodes.size)
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -265,14 +328,23 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("快捷选集", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                browse.loading -> "正在加载第 ${browse.work?.seasonNumber} 季…"
+                                browse.error != null -> browse.error!!
+                                browse.work != null -> "第 ${browse.work?.seasonNumber} 季选集（浏览中，点集播放）"
+                                else -> "快捷选集"
+                            },
+                            color = if (browse.error != null) TvPalette.DangerInk else Color.White,
+                            fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        )
                         Row(
                             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             for (g in 0 until totalGroups) {
                                 val a = g * 20 + 1
-                                val b = minOf(a + 19, episodes.size)
+                                val b = minOf(a + 19, shownEpisodes.size)
                                 TvChip(
                                     label = "$a–$b",
                                     selected = g == safeGroup,
@@ -281,19 +353,32 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                             }
                         }
                     }
-                    SeasonSelector(detail, state, account) { work ->
-                        model.playSeason(detail.id, work)
-                    }
+                    SeasonSelector(
+                        detail, state, account,
+                        browsingId = browse.work?.series?.id,
+                        onCurrent = { browse.clear() },
+                    ) { work -> browse.browse(work) }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(2.dp)) {
                         for (row in (start until end).chunked(10)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { idx ->
+                                    val isCurrent = browse.work == null && idx == state.episodePosition
                                     TvButton(
-                                        label = "${episodes[idx].index}",
-                                        onClick = { model.playEpisode(idx) },
+                                        label = "${shownEpisodes[idx].index}",
+                                        onClick = {
+                                            val work = browse.work
+                                            val browsed = browse.detail
+                                            if (work != null && browsed != null) {
+                                                model.playBrowsedSeasonEpisode(work, browsed, idx, returnsToDetail = true)
+                                            } else if (work == null) {
+                                                model.playEpisode(idx)
+                                            }
+                                        },
                                         modifier = Modifier.weight(1f),
-                                        selected = idx == state.episodePosition,
+                                        selected = isCurrent,
                                         compact = true,
+                                        watched = !isCurrent &&
+                                            watchedEntry?.isWatchedEpisode(shownEpisodes[idx].index) == true,
                                     )
                                 }
                                 repeat(10 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -310,7 +395,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
         TvKeyHintsBar("方向键 浏览/选集 · OK 播放 · 返回 上一页", Modifier.align(Alignment.BottomEnd))
     }
 
-    if (chooser) TvEpisodeChooser(state, account, { chooser = false }, model::playEpisode, model::playSeason)
+    if (chooser) TvEpisodeChooser(state, model, account, { chooser = false }, returnsToDetail = true)
 }
 
 @Composable
@@ -393,30 +478,43 @@ internal fun TvSpeedDialog(speed: Float, onSpeed: (Float) -> Unit, onDismiss: ()
 @Composable
 internal fun TvEpisodeChooser(
     state: HongguoUiState,
+    model: HongguoViewModel,
     account: AccountViewModel,
     dismiss: () -> Unit,
-    select: (Int) -> Unit,
-    playSeason: (String, RelatedWork) -> Unit,
+    returnsToDetail: Boolean,
 ) {
     val detail = state.detail ?: return
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition
+    val browse = rememberSeasonBrowse(model, detail.id)
+    val shownDetail = browse.detail ?: detail
+    val shownEpisodes = shownDetail.episodes
+    val watchedEntry = state.history.firstOrNull { it.card.id == shownDetail.id }
     var page by rememberSaveable(detail.id) { mutableIntStateOf(selected.coerceIn(detail.episodes.indices) / 20) }
+    LaunchedEffect(browse.detail?.id) { if (browse.detail != null) page = 0 }
     val start = page * 20
-    val end = minOf(start + 20, detail.episodes.size)
+    val end = minOf(start + 20, shownEpisodes.size)
     val focus = remember { FocusRequester() }
-    TvSideSheet("选集", dismiss, subtitle = "全 ${detail.episodes.size} 集 · 当前第 ${selected + 1} 集") {
+    TvSideSheet(
+        "选集", dismiss,
+        subtitle = when {
+            browse.loading -> "正在加载第 ${browse.work?.seasonNumber} 季…"
+            browse.error != null -> browse.error!!
+            browse.work != null -> "第 ${browse.work?.seasonNumber} 季 · 全 ${shownEpisodes.size} 集（浏览中，点集播放）"
+            else -> "全 ${detail.episodes.size} 集 · 当前第 ${selected + 1} 集"
+        },
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TvButton("上一组", { page-- }, enabled = page > 0, compact = true)
             Text(
-                "${start + 1}–$end / ${detail.episodes.size}",
+                "${start + 1}–$end / ${shownEpisodes.size}",
                 Modifier.weight(1f),
                 color = TvPalette.Muted,
                 fontSize = 13.5.sp,
             )
-            TvButton("下一组", { page++ }, enabled = end < detail.episodes.size, compact = true)
+            TvButton("下一组", { page++ }, enabled = end < shownEpisodes.size, compact = true)
         }
-        val focusIndex = if (selected in start until end) selected else start
+        val focusIndex = if (browse.work == null && selected in start until end) selected else start
         // Keep Up inside the episodes and seasons before moving to the page controls.
         Column(
             Modifier
@@ -425,27 +523,41 @@ internal fun TvEpisodeChooser(
                 .padding(2.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SeasonSelector(detail, state, account) { work ->
-                dismiss()
-                playSeason(detail.id, work)
-            }
+            SeasonSelector(
+                detail, state, account,
+                browsingId = browse.work?.series?.id,
+                onCurrent = { browse.clear() },
+            ) { work -> browse.browse(work) }
             for (row in (start until end).chunked(5)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { index ->
                         val target = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier
+                        val isCurrent = browse.work == null && index == selected
                         TvButton(
-                            label = "${detail.episodes[index].index}",
-                            onClick = { dismiss(); select(index) },
+                            label = "${shownEpisodes[index].index}",
+                            onClick = {
+                                val work = browse.work
+                                val browsed = browse.detail
+                                if (work != null && browsed != null) {
+                                    dismiss()
+                                    model.playBrowsedSeasonEpisode(work, browsed, index, returnsToDetail)
+                                } else if (work == null) {
+                                    dismiss()
+                                    model.playEpisode(index)
+                                }
+                            },
                             modifier = Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"),
-                            selected = index == selected,
+                            selected = isCurrent,
                             compact = true,
+                            watched = !isCurrent &&
+                                watchedEntry?.isWatchedEpisode(shownEpisodes[index].index) == true,
                         )
                     }
                     repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
-        LaunchedEffect(detail.id, page) { focus.requestFocus() }
+        LaunchedEffect(detail.id, page, browse.detail?.id) { runCatching { focus.requestFocus() } }
     }
 }
 
@@ -730,19 +842,19 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
                     KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
                 )
-                val pictureKeys = !chrome && command in listOf(
+                val pictureKeys = command == KeyEvent.KEYCODE_MENU || (!chrome && command in listOf(
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
-                )
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                ))
                 if (event.action == KeyEvent.ACTION_DOWN) activity++
                 if (!transport && !pictureKeys) return@onPreviewKeyEvent false
                 if (event.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
                 when (command) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> seek(if (event.repeatCount >= 4) -20_000L else -10_000L)
                     KeyEvent.KEYCODE_DPAD_RIGHT -> seek(if (event.repeatCount >= 4) 20_000L else 10_000L)
-                    KeyEvent.KEYCODE_DPAD_UP -> openPanel("选集")
-                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> openPanel("选集")
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
                         lastAction = "play"
                         chrome = true
                     }
@@ -1086,7 +1198,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
     }
 
     when (panel) {
-        "选集" -> TvEpisodeChooser(state, account, { panel = "" }, model::playEpisode, model::playSeason)
+        "选集" -> TvEpisodeChooser(state, model, account, { panel = "" }, returnsToDetail = state.playerReturnsToDetail)
         "画质" -> TvSideSheet("画质选择", { panel = "" }, subtitle = "切换后保持当前播放进度") {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(2.dp),

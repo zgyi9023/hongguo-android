@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -83,6 +84,7 @@ internal fun TvButton(
     primary: Boolean = false,
     danger: Boolean = false,
     compact: Boolean = false,
+    watched: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
@@ -108,6 +110,7 @@ internal fun TvButton(
         primary -> Color.White
         danger -> TvPalette.DangerInk
         selected -> TvPalette.Peach
+        watched -> TvPalette.Dim
         else -> TvPalette.Ink
     }
     val borderColor = when {
@@ -128,6 +131,21 @@ internal fun TvButton(
             .background(bgColor)
             .border(borderWidth, borderColor, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .drawWithContent {
+                drawContent()
+                if (watched && !selected) {
+                    // Watched-episode badge, matching the phone/Mac orange check disc.
+                    val radius = 6.5.dp.toPx()
+                    val center = androidx.compose.ui.geometry.Offset(size.width - radius - 3.dp.toPx(), size.height - radius - 3.dp.toPx())
+                    drawCircle(Color(0xFFF08058), radius, center)
+                    val check = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(center.x - radius * 0.45f, center.y)
+                        lineTo(center.x - radius * 0.12f, center.y + radius * 0.38f)
+                        lineTo(center.x + radius * 0.5f, center.y - radius * 0.38f)
+                    }
+                    drawPath(check, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                }
+            }
             .heightIn(min = if (compact) 36.dp else 42.dp)
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

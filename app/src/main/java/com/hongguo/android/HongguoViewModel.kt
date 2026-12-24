@@ -988,6 +988,19 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val position = checkpoint?.takeIf { it.episodePosition == selected }?.positionMs ?: 0L
         openPreparedDrama(card, detail, selected, resume = resume, positionOverrideMs = position)
     }
+    /** TV season browsing: load another season's episodes without touching playback/detail state. */
+    internal suspend fun seasonDetail(work: RelatedWork): DramaDetail = repository.details(work.toCard())
+
+    /** Play one episode of a browsed season (TV point-season-browse, point-episode-play). */
+    internal fun playBrowsedSeasonEpisode(work: RelatedWork, detail: DramaDetail, selected: Int, returnsToDetail: Boolean) {
+        val card = work.toCard()
+        val view = state.value
+        if (card.id != detail.id || selected !in detail.episodes.indices ||
+            view.historyOwnerId != accounts.state.value.profile?.id) return
+        val resume = view.history.firstOrNull { it.card.id == card.id }
+        openPreparedDrama(card, detail, selected, resume = resume, returnsToDetail = returnsToDetail)
+    }
+
     fun setAutoPlayNext(enabled: Boolean) {
         preferences.edit().putBoolean("auto_play_next", enabled).apply()
         mutableState.update { it.copy(autoPlayNext = enabled) }
