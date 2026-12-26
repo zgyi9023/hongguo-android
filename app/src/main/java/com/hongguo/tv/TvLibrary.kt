@@ -349,6 +349,15 @@ private fun MyPage(
                     onClick = updateModel::checkForUpdates,
                     modifier = Modifier.testTag("tv_my_update"),
                 )
+                val clusterStatus by com.hongguo.android.EcarxClusterBridge.status.collectAsStateWithLifecycle()
+                TvSettingRow(
+                    title = "仪表推送（领克/ECARX）",
+                    subtitle = "播放时向仪表媒体区推送剧名/封面/进度；无此接口的设备静默跳过",
+                    value = clusterStatus.label,
+                    activeValue = clusterStatus == com.hongguo.android.ClusterPushStatus.CONNECTED,
+                    onClick = {},
+                    modifier = Modifier.testTag("cluster_push_status_my"),
+                )
                 TvSettingRow(
                     title = "界面形态切换",
                     subtitle = if (carMode) "误判为车机时可切回手机界面；也可在手机界面设置中改回自动/车机" else "如在触屏平板或手机使用，可切换回手机界面",
@@ -613,6 +622,14 @@ private fun TvPlaybackSettings(
                 }
             },
             modifier = Modifier.testTag("bigscreen_home_mode"),
+        )
+        val clusterStatus by com.hongguo.android.EcarxClusterBridge.status.collectAsStateWithLifecycle()
+        TvSettingRow(
+            title = "仪表推送（领克/ECARX）",
+            value = clusterStatus.label,
+            activeValue = clusterStatus == com.hongguo.android.ClusterPushStatus.CONNECTED,
+            onClick = {},
+            modifier = Modifier.testTag("cluster_push_status"),
         )
         TvSettingRow(
             title = "切换为手机界面",

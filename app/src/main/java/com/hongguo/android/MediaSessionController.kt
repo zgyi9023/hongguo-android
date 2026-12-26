@@ -276,9 +276,13 @@ internal object MediaSessionController {
                     .build(),
             )
             active.isActive = false
+            // Clear the ECARX cluster too so it does not keep stale info after exit.
+            appContext?.let { EcarxClusterBridge.publish(it, null) }
             return
         }
         val info = owner.info
+        // ECARX clusters ignore MediaSession; mirror to the vendor DimInteraction facade.
+        appContext?.let { EcarxClusterBridge.publish(it, info) }
         requestArtwork(info.coverUrl)
         val artworkReady = artwork != null && artworkUrl == info.coverUrl
         if (gate.shouldPublishMetadata(info, artworkReady)) {
