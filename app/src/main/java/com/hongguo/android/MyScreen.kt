@@ -2294,6 +2294,20 @@ private fun DisplayModeSetting() {
             fontSize = 12.sp,
             lineHeight = 19.sp,
         )
+        val clusterStatus by EcarxClusterBridge.status.collectAsStateWithLifecycle()
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("settings_cluster_push_status"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "仪表推送（领克/ECARX）",
+                color = Ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(clusterStatus.label, color = Muted, fontSize = 13.sp)
+        }
     }
 }
 
