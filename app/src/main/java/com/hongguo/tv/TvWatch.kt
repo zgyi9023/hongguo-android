@@ -1023,6 +1023,66 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         }
     }
 
+    // Publish the shared media session so the car cluster shows「正在播放」and steering-wheel
+    // left/right (media previous/next) switch episodes; TV remotes get the same transport.
+    val sessionContext = LocalContext.current
+    val latestPlayback by rememberUpdatedState(playback)
+    val latestState by rememberUpdatedState(state)
+    DisposableEffect(model) {
+        onDispose { MediaSessionController.clear(MediaSessionController.OWNER_TV_PLAYER) }
+    }
+    LaunchedEffect(detail.id, episode.id, playback.isPlaying, playback.isBuffering, playback.durationMs, state.playbackError) {
+        val callbacks = MediaSessionCallbacks(
+            onPlay = { latestPlayback.player?.play(); flashCenterHud("▶ 继续播放") },
+            onPause = { latestPlayback.player?.pause(); chrome = true; flashCenterHud("⏸ 已暂停") },
+            onNext = {
+                val current = latestState
+                val currentDetail = current.detail
+                if (currentDetail != null && current.episodePosition < currentDetail.episodes.lastIndex) {
+                    model.nextEpisode()
+                    flashCenterHud("⏭ 切换第 ${(currentDetail.episodes.getOrNull(current.episodePosition)?.index ?: 0) + 1} 集")
+                } else flashCenterHud("已是最后一集")
+            },
+            onPrevious = {
+                val current = latestState
+                val currentDetail = current.detail
+                if (currentDetail != null && current.episodePosition > 0) {
+                    model.previousEpisode()
+                    flashCenterHud("⏮ 切换第 ${(currentDetail.episodes.getOrNull(current.episodePosition)?.index ?: 2) - 1} 集")
+                } else flashCenterHud("已是第 1 集")
+            },
+            onStop = { latestPlayback.player?.pause(); chrome = true },
+            onSeekTo = { latestPlayback.player?.seekTo(it) },
+            onSeekBy = { seek(it) },
+        )
+        while (true) {
+            val snapshot = latestPlayback
+            MediaSessionController.publish(
+                context = sessionContext,
+                ownerId = MediaSessionController.OWNER_TV_PLAYER,
+                priority = MediaSessionController.PRIORITY_PLAYER,
+                info = MediaSessionInfo(
+                    title = episodeSessionTitle(detail.title, episode.index),
+                    subtitle = episodeSessionSubtitle(detail.episodes.size),
+                    album = detail.title,
+                    coverUrl = detail.cover,
+                    playing = snapshot.playWhenReady && state.playbackError == null,
+                    buffering = snapshot.isBuffering,
+                    positionMs = snapshot.positionMs,
+                    durationMs = snapshot.durationMs,
+                    bufferedMs = snapshot.bufferedPositionMs,
+                    playbackSpeed = snapshot.player?.playbackParameters?.speed ?: 1f,
+                    hasPrevious = state.episodePosition > 0,
+                    hasNext = state.episodePosition < detail.episodes.lastIndex,
+                    trackNumber = episode.index,
+                    trackCount = detail.episodes.size,
+                ),
+                callbacks = callbacks,
+            )
+            delay(5_000L)
+        }
+    }
+
     BackHandler {
         when {
             panel.isNotEmpty() -> panel = ""
@@ -1060,28 +1120,30 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                         lastAction = "play"
                         chrome = true
                     }
-                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> if (event.repeatCount == 0) {
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> if (event.repeatCount == 0 &&
+                        (command == KeyEvent.KEYCODE_CHANNEL_UP || MediaCommandGate.tryAcquire(MediaCommand.NEXT))) {
                         if (state.episodePosition < detail.episodes.lastIndex) {
                             model.nextEpisode()
                             flashCenterHud("⏭ 切换第 ${episode.index + 1} 集")
                         } else flashCenterHud("已是最后一集")
                     }
-                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> if (event.repeatCount == 0) {
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> if (event.repeatCount == 0 &&
+                        (command == KeyEvent.KEYCODE_CHANNEL_DOWN || MediaCommandGate.tryAcquire(MediaCommand.PREVIOUS))) {
                         if (state.episodePosition > 0) {
                             model.previousEpisode()
                             flashCenterHud("⏮ 切换第 ${episode.index - 1} 集")
                         } else flashCenterHud("已是第 1 集")
                     }
-                    KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> if (MediaCommandGate.tryAcquire(MediaCommand.PAUSE)) {
                         playback.player?.pause()
                         chrome = true
                         flashCenterHud("⏸ 已暂停")
                     }
-                    KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> if (MediaCommandGate.tryAcquire(MediaCommand.PLAY)) {
                         playback.player?.play()
                         flashCenterHud("▶ 继续播放")
                     }
-                    else -> if (event.repeatCount == 0) toggle()
+                    else -> if (event.repeatCount == 0 && MediaCommandGate.tryAcquire(MediaCommand.PLAY_PAUSE)) toggle()
                 }
                 true
             }
