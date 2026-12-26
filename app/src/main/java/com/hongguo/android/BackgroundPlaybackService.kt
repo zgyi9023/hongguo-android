@@ -14,14 +14,10 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
-import android.media.MediaMetadata
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -58,10 +54,9 @@ internal object BackgroundPlaybackBridge {
 
 /**
  * Keeps audio playback alive when the screen locks or the user switches apps with「后台播放」enabled,
- * and exposes lock-screen / notification-shade media controls using platform MediaSession (no extra dependencies).
+ * and exposes lock-screen / notification-shade media controls via the shared MediaSessionController session.
  */
 class BackgroundPlaybackService : Service() {
-    private var mediaSession: MediaSession? = null
     private var published: PlaybackNotification? = null
     private var artworkUrl: String? = null
     private var artwork: Bitmap? = null
@@ -71,16 +66,6 @@ class BackgroundPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        mediaSession = MediaSession(this, "HongguoBackgroundPlayback").apply {
-            setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = BackgroundPlaybackBridge.dispatchTogglePlay()
-                override fun onPause() = BackgroundPlaybackBridge.dispatchTogglePlay()
-                override fun onSkipToNext() = BackgroundPlaybackBridge.dispatchNext()
-                override fun onSkipToPrevious() = BackgroundPlaybackBridge.dispatchPrevious()
-                override fun onStop() = BackgroundPlaybackBridge.dispatchStop()
-            })
-            isActive = true
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -125,7 +110,7 @@ class BackgroundPlaybackService : Service() {
         requestArtwork(status)
         val notification = if (notificationChanged) buildNotification(title, subtitle, playing, hasPrev, hasNext) else null
         return try {
-            updateMediaSession(status)
+            publishMediaSession(status)
             if (starting) {
                 checkNotNull(notification)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -150,47 +135,43 @@ class BackgroundPlaybackService : Service() {
         if (running === this) running = null
         artworkJob?.cancel()
         serviceScope.cancel()
-        mediaSession?.isActive = false
-        mediaSession?.release()
-        mediaSession = null
+        MediaSessionController.clear(MediaSessionController.OWNER_BACKGROUND_SERVICE)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun updateMediaSession(status: PlaybackNotification) {
-        val session = mediaSession ?: return
-        val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, status.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, status.subtitle)
-        if (status.durationMs > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, status.durationMs)
-        artwork?.let {
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
-        }
-        session.setMetadata(metadata.build())
-        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        if (status.hasPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if (status.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        val duration = status.durationMs.coerceAtLeast(0L)
-        val position = status.positionMs.coerceAtLeast(0L).let { value ->
-            if (duration > 0) value.coerceAtMost(duration) else value
-        }
-        val speed = if (status.playing) {
-            status.playbackSpeed.takeIf { it.isFinite() && it >= 0f } ?: 1f
-        } else 0f
-        val state = PlaybackState.Builder()
-            .setActions(actions)
-            .setState(
-                if (status.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                position,
-                speed,
-                SystemClock.elapsedRealtime(),
-            )
-            .build()
-        session.setPlaybackState(state)
+    /**
+     * The session itself lives in [MediaSessionController] (published by every playback
+     * surface, foreground included); the service only mirrors its notification state as a
+     * low-priority owner so cast / background playback keeps cluster and lock-screen control
+     * even when no player screen is publishing.
+     */
+    private fun publishMediaSession(status: PlaybackNotification) {
+        MediaSessionController.publish(
+            context = this,
+            ownerId = MediaSessionController.OWNER_BACKGROUND_SERVICE,
+            priority = MediaSessionController.PRIORITY_SERVICE,
+            info = MediaSessionInfo(
+                title = status.title,
+                subtitle = status.subtitle,
+                coverUrl = status.coverUrl,
+                playing = status.playing,
+                positionMs = status.positionMs,
+                durationMs = status.durationMs,
+                playbackSpeed = status.playbackSpeed,
+                hasPrevious = status.hasPrev,
+                hasNext = status.hasNext,
+            ),
+            callbacks = MediaSessionCallbacks(
+                onPlay = { BackgroundPlaybackBridge.dispatchTogglePlay() },
+                onPause = { BackgroundPlaybackBridge.dispatchTogglePlay() },
+                onNext = { BackgroundPlaybackBridge.dispatchNext() },
+                onPrevious = { BackgroundPlaybackBridge.dispatchPrevious() },
+                onStop = { BackgroundPlaybackBridge.dispatchStop() },
+            ),
+        )
     }
 
     private fun requestArtwork(status: PlaybackNotification) {
@@ -206,7 +187,6 @@ class BackgroundPlaybackService : Service() {
             artwork = bitmap
             artworkJob = null
             val latest = requestedNotification ?: return@launch
-            updateMediaSession(latest)
             if (running === this@BackgroundPlaybackService) {
                 val notification = buildNotification(latest.title, latest.subtitle, latest.playing, latest.hasPrev, latest.hasNext)
                 runCatching {
@@ -301,7 +281,7 @@ class BackgroundPlaybackService : Service() {
 
         val style = Notification.MediaStyle()
             .setShowActionsInCompactView(*compactIndices.take(3).toIntArray())
-        mediaSession?.sessionToken?.let { style.setMediaSession(it) }
+        style.setMediaSession(MediaSessionController.sessionToken(this))
         builder.style = style
         return builder.build()
     }
@@ -382,6 +362,7 @@ class BackgroundPlaybackService : Service() {
 
         fun stop() {
             requestedNotification = null
+            MediaSessionController.clear(MediaSessionController.OWNER_BACKGROUND_SERVICE)
             val service = running ?: return
             running = null
             service.stopSelf()

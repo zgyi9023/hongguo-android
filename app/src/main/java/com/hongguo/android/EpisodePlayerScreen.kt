@@ -1564,6 +1564,30 @@ private fun SyncEpisodeBackgroundPlayback(
     val latestHoldingForSwipe by rememberUpdatedState(holdingForSwipe)
     val latestTogglePlayback by rememberUpdatedState(onTogglePlayback)
     val playbackEvents = remember { MutableStateFlow(0L) }
+    // Transport callbacks for the shared media session (car cluster / lock screen / wheel keys).
+    val sessionCallbacks = remember(model) {
+        MediaSessionCallbacks(
+            onPlay = { latestPlayback.value.player?.play() },
+            onPause = {
+                if (model.state.value.preparing) model.cancelPreparation()
+                else latestPlayback.value.player?.pause()
+            },
+            onNext = { model.nextEpisode() },
+            onPrevious = { model.previousEpisode() },
+            onStop = {
+                if (model.state.value.preparing) model.cancelPreparation()
+                latestPlayback.value.player?.pause()
+                BackgroundPlaybackService.stop()
+            },
+            onSeekTo = { latestPlayback.value.player?.seekTo(it) },
+            onSeekBy = { delta ->
+                latestPlayback.value.player?.let { player ->
+                    val upper = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                    player.seekTo((player.currentPosition + delta).coerceIn(0L, upper))
+                }
+            },
+        )
+    }
 
     DisposableEffect(active, model) {
         if (!active) return@DisposableEffect onDispose {}
@@ -1581,6 +1605,7 @@ private fun SyncEpisodeBackgroundPlayback(
         })
         onDispose {
             BackgroundPlaybackBridge.attach(null)
+            MediaSessionController.clear(MediaSessionController.OWNER_EPISODE_PLAYER)
             BackgroundPlaybackService.stop()
         }
     }
@@ -1614,6 +1639,45 @@ private fun SyncEpisodeBackgroundPlayback(
                 sleepTimerPauseToken = current.sleepTimerPauseToken
                 stoppingForTimer = true
             }
+            val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            val requestId = current.video?.requestId
+            val currentMedia = requestId != null && playbackSnapshot.matchesRequest(requestId)
+            val requestedPlaying = player?.playWhenReady == true ||
+                (foreground && latestHoldingForSwipe && playbackSnapshot.playWhenReady)
+
+            // Publish the media session whenever the player is open, foreground included, so
+            // car clusters / lock screens / steering-wheel keys see「正在播放」. This only
+            // mirrors state; the foreground-service notification below stays gated on the
+            // user's background-playback setting exactly as before.
+            if (!stoppingForTimer && current.playerOpen && detail != null && episode != null) {
+                val sleepLabel = current.sleepTimer.badgeText?.let { "定时 $it" }.orEmpty()
+                MediaSessionController.publish(
+                    context = context,
+                    ownerId = MediaSessionController.OWNER_EPISODE_PLAYER,
+                    priority = MediaSessionController.PRIORITY_PLAYER,
+                    info = MediaSessionInfo(
+                        title = episodeSessionTitle(detail.title, episode.index),
+                        subtitle = episodeSessionSubtitle(detail.episodes.size, sleepLabel),
+                        album = detail.title,
+                        coverUrl = detail.cover,
+                        playing = requestedPlaying && current.playbackError == null,
+                        buffering = current.preparing || !currentMedia ||
+                            player?.playbackState == Player.STATE_BUFFERING,
+                        positionMs = if (currentMedia) playbackSnapshot.positionMs else current.resumePositionMs,
+                        durationMs = playbackSnapshot.durationMs,
+                        bufferedMs = playbackSnapshot.bufferedPositionMs,
+                        playbackSpeed = player?.playbackParameters?.speed ?: 1f,
+                        hasPrevious = current.episodePosition > 0,
+                        hasNext = current.episodePosition < detail.episodes.lastIndex,
+                        trackNumber = episode.index,
+                        trackCount = detail.episodes.size,
+                    ),
+                    callbacks = sessionCallbacks,
+                )
+            } else {
+                MediaSessionController.clear(MediaSessionController.OWNER_EPISODE_PLAYER)
+            }
+
             if (stoppingForTimer || !current.backgroundPlayback || !current.playerOpen || detail == null ||
                 episode == null || current.playbackError != null) {
                 notifiedSeriesId = null
@@ -1622,22 +1686,17 @@ private fun SyncEpisodeBackgroundPlayback(
                 return
             }
 
-            val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            val requestId = current.video?.requestId
-            val currentMedia = requestId != null && playbackSnapshot.matchesRequest(requestId)
-            val requestedPlaying = player?.playWhenReady == true ||
-                (foreground && latestHoldingForSwipe && playbackSnapshot.playWhenReady)
             val playing = currentMedia && requestedPlaying && player != null && player.playerError == null &&
                 (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
             val pausedInBackground = !foreground && currentMedia && !requestedPlaying &&
                 notifiedSeriesId == detail.id && player?.playbackState == Player.STATE_READY
             if (playing || pausedInBackground) {
                 notifiedSeriesId = detail.id
-                val sleepLabel = current.sleepTimer.badgeText?.let { " · 定时 $it" }.orEmpty()
+                val sleepLabel = current.sleepTimer.badgeText?.let { "定时 $it" }.orEmpty()
                 BackgroundPlaybackService.sync(
                     context = context,
-                    title = detail.title,
-                    subtitle = "第 ${episode.index} 集 / 共 ${detail.episodes.size} 集$sleepLabel",
+                    title = episodeSessionTitle(detail.title, episode.index),
+                    subtitle = episodeSessionSubtitle(detail.episodes.size, sleepLabel),
                     playing = playing,
                     hasPrev = current.episodePosition > 0,
                     hasNext = current.episodePosition < detail.episodes.lastIndex,

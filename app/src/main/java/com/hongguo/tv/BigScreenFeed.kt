@@ -113,6 +113,61 @@ internal fun BigScreenFeedHome(state: HongguoUiState, model: HongguoViewModel, e
         }
     }
 
+    // Publish the shared media session from the feed too: the car cluster shows the current
+    // drama and steering-wheel left/right (media previous/next) switch drama, matching the
+    // on-screen previous/next buttons. The full player publishes at higher priority.
+    val sessionContext = LocalContext.current
+    val latestPreview by rememberUpdatedState(preview)
+    DisposableEffect(model) {
+        onDispose { MediaSessionController.clear(MediaSessionController.OWNER_BIG_SCREEN_FEED) }
+    }
+    LaunchedEffect(card?.id, page, items.size, preview.paused, preview.rendered, preview.ended, state.playerOpen, state.selectedCard?.id) {
+        val current = card
+        if (current == null || state.playerOpen || state.selectedCard != null) {
+            MediaSessionController.clear(MediaSessionController.OWNER_BIG_SCREEN_FEED)
+            return@LaunchedEffect
+        }
+        val callbacks = MediaSessionCallbacks(
+            onPlay = { latestPreview.paused = false },
+            onPause = { latestPreview.paused = true },
+            onNext = { next() },
+            onPrevious = { previous() },
+            onStop = { latestPreview.paused = true },
+            onSeekTo = { latestPreview.player?.seekTo(it) },
+            onSeekBy = { delta ->
+                latestPreview.player?.let { player ->
+                    val upper = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                    player.seekTo((player.currentPosition + delta).coerceIn(0L, upper))
+                }
+            },
+        )
+        while (true) {
+            val player = latestPreview.player
+            MediaSessionController.publish(
+                context = sessionContext,
+                ownerId = MediaSessionController.OWNER_BIG_SCREEN_FEED,
+                priority = MediaSessionController.PRIORITY_FEED,
+                info = MediaSessionInfo(
+                    title = episodeSessionTitle(current.title, 1),
+                    subtitle = episodeSessionSubtitle(current.episodeCount, "第 ${page + 1} / ${items.size} 部"),
+                    album = current.title,
+                    coverUrl = current.cover,
+                    playing = !latestPreview.paused && !latestPreview.ended,
+                    buffering = player != null && !latestPreview.rendered && !latestPreview.ended,
+                    positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+                    durationMs = player?.duration?.takeIf { it > 0 } ?: 0L,
+                    bufferedMs = player?.bufferedPosition?.coerceAtLeast(0L) ?: 0L,
+                    hasPrevious = page > 0,
+                    hasNext = page < items.lastIndex,
+                    trackNumber = 1,
+                    trackCount = current.episodeCount,
+                ),
+                callbacks = callbacks,
+            )
+            kotlinx.coroutines.delay(5_000L)
+        }
+    }
+
     val commentsOpen = commentsFor != null && commentsFor == card?.id
     BackHandler(enabled = commentsOpen) { commentsFor = null }
 
@@ -138,13 +193,20 @@ internal fun BigScreenFeedHome(state: HongguoUiState, model: HongguoViewModel, e
                     Key.Menu -> if (card != null && !commentsOpen) { model.openDrama(card); true } else false
                     else -> when (event.nativeKeyEvent.keyCode) {
                         AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
-                        AndroidKeyEvent.KEYCODE_CHANNEL_UP -> if (!commentsOpen) { next(); true } else false
+                        AndroidKeyEvent.KEYCODE_CHANNEL_UP -> if (!commentsOpen &&
+                            (event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_CHANNEL_UP ||
+                                MediaCommandGate.tryAcquire(MediaCommand.NEXT))) { next(); true } else false
                         AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS,
-                        AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> if (!commentsOpen) { previous(); true } else false
+                        AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> if (!commentsOpen &&
+                            (event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN ||
+                                MediaCommandGate.tryAcquire(MediaCommand.PREVIOUS))) { previous(); true } else false
                         AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                         AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
                         AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
-                            preview.paused = !preview.paused; true
+                            if (MediaCommandGate.tryAcquire(MediaCommand.PLAY_PAUSE)) {
+                                preview.paused = !preview.paused
+                            }
+                            true
                         }
                         else -> false
                     }
