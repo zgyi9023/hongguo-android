@@ -104,8 +104,11 @@ internal fun tvPreview(
             }
             val handle = videoSourceHandleFor(media)
             source = handle
-            val control = DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 15_000, 500, 1_000)
-                .setTargetBufferBytes(6 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()
+            // Feed preview: fast start (500 ms) but a deeper cushion and a
+            // 2 s rebuffer threshold so a Wi-Fi dip does not stutter the
+            // carousel; neighbours are covers only, one decoder at a time.
+            val control = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 30_000, 500, 2_000)
+                .setTargetBufferBytes(12 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()
             val created = createVideoPlayer(context, control)
             player = created
             watchTime = WatchTimeBinding(model.watchTimeTracker, created, lifecycle, Lifecycle.State.RESUMED)

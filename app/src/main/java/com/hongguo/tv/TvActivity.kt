@@ -9,15 +9,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -210,7 +207,9 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel, 
 
         val railWidth by animateDpAsState(
             targetValue = if (carMode || railFocused) ExpandedRailWidth else CollapsedRailWidth,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            // Critically damped: an under-damped spring overshoots and the whole
+            // rail (and its list) visibly bounces when focus moves left/right.
+            animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
             label = "tvRailWidth",
         )
 
@@ -274,23 +273,25 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel, 
                     .testTag("tv_nav_rail"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Fixed header height and always-composed brand text (alpha only):
+                // adding/removing the text on rail expand/collapse changed the
+                // header height and shoved the whole nav list up/down a few dp
+                // every time focus moved left/right between rail and content.
+                val brandAlpha by animateFloatAsState(
+                    if (carMode || railFocused) 1f else 0f, tween(150), label = "railBrandAlpha",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(56.dp)
                         .padding(start = 8.dp, bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(34.dp))
-                    AnimatedVisibility(
-                        visible = carMode || railFocused,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(100)),
-                    ) {
-                        Column {
-                            Text("红三方", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(if (carMode) "车机版" else "电视版", color = TvPalette.Muted, fontSize = 11.5.sp, maxLines = 1)
-                        }
+                    Column(Modifier.graphicsLayer { alpha = brandAlpha }) {
+                        Text("红三方", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(if (carMode) "车机版" else "电视版", color = TvPalette.Muted, fontSize = 11.5.sp, maxLines = 1)
                     }
                 }
 
@@ -364,20 +365,17 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel, 
                                 modifier = Modifier.size(20.dp),
                                 tint = itemInk,
                             )
-                            AnimatedVisibility(
-                                visible = carMode || railFocused,
-                                enter = fadeIn(tween(150)),
-                                exit = fadeOut(tween(90)),
-                            ) {
-                                Text(
-                                    text = dest.label,
-                                    color = itemInk,
-                                    fontSize = if (carMode) 17.sp else 15.5.sp,
-                                    fontWeight = if (itemFocused || isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            // Always composed, alpha only: removing the label on
+                            // collapse reflowed the row and nudged the list.
+                            Text(
+                                text = dest.label,
+                                color = itemInk,
+                                fontSize = if (carMode) 17.sp else 15.5.sp,
+                                fontWeight = if (itemFocused || isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.graphicsLayer { alpha = brandAlpha },
+                            )
                         }
                     }
                 }
