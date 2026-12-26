@@ -16,7 +16,8 @@ import com.hongguo.android.ThemePreferences
 enum class DisplayMode(val key: String, val label: String) {
     AUTO("auto", "自动"),
     PHONE("phone", "手机"),
-    TV("tv", "电视");
+    TV("tv", "电视"),
+    CAR("car", "车机");
 
     companion object {
         fun fromKey(key: String?): DisplayMode = entries.firstOrNull { it.key == key } ?: AUTO
@@ -29,32 +30,57 @@ internal data class DeviceCapabilities(
     val hasTelevisionFeature: Boolean,
     val hasTouchscreen: Boolean,
     val hasPcFeature: Boolean,
+    val uiModeCar: Boolean = false,
+    val hasAutomotiveFeature: Boolean = false,
+    val screenWidthDp: Int = 0,
+    val screenHeightDp: Int = 0,
 ) {
     /**
      * Standard Android TV / Google TV reports UI_MODE_TYPE_TELEVISION or FEATURE_LEANBACK.
      * Domestic TV boxes and projectors sometimes omit Leanback but have neither touchscreen nor PC mode.
      */
     val isTelevision: Boolean
-        get() = uiModeTelevision || hasLeanback || hasTelevisionFeature || (!hasTouchscreen && !hasPcFeature)
+        get() = !uiModeCar && !hasAutomotiveFeature &&
+            (uiModeTelevision || hasLeanback || hasTelevisionFeature || (!hasTouchscreen && !hasPcFeature))
+
+    /**
+     * Car head units are landscape touch displays. The size gate deliberately
+     * excludes phones in landscape (short height) while accepting 1920x1080
+     * ECARX units at common densities (1920x1080dp or 1280x720dp). Explicit
+     * automotive signals win even if a vendor reports unusual density.
+     */
+    val isCar: Boolean
+        get() = !isTelevision && hasTouchscreen && (
+            uiModeCar || hasAutomotiveFeature ||
+                (screenWidthDp >= 960 && screenHeightDp >= 540 &&
+                    screenWidthDp.toFloat() / screenHeightDp.coerceAtLeast(1) >= 1.5f)
+            )
 }
 
-internal enum class ActivityRoute { PHONE, TV }
+internal enum class ActivityRoute { PHONE, TV, CAR }
 
 internal fun resolveRouteForPhoneEntry(mode: DisplayMode, capabilities: DeviceCapabilities): ActivityRoute =
     when (mode) {
         DisplayMode.TV -> ActivityRoute.TV
+        DisplayMode.CAR -> ActivityRoute.CAR
         DisplayMode.PHONE -> ActivityRoute.PHONE
-        DisplayMode.AUTO -> if (capabilities.isTelevision) ActivityRoute.TV else ActivityRoute.PHONE
+        DisplayMode.AUTO -> when {
+            capabilities.isTelevision -> ActivityRoute.TV
+            capabilities.isCar -> ActivityRoute.CAR
+            else -> ActivityRoute.PHONE
+        }
     }
 
-internal fun resolveRouteForTvEntry(mode: DisplayMode): ActivityRoute =
+internal fun resolveRouteForTvEntry(mode: DisplayMode, capabilities: DeviceCapabilities? = null): ActivityRoute =
     when (mode) {
         DisplayMode.PHONE -> ActivityRoute.PHONE
-        DisplayMode.AUTO, DisplayMode.TV -> ActivityRoute.TV
+        DisplayMode.CAR -> ActivityRoute.CAR
+        DisplayMode.TV -> ActivityRoute.TV
+        DisplayMode.AUTO -> if (capabilities?.isCar == true) ActivityRoute.CAR else ActivityRoute.TV
     }
 
 internal fun modeForSwitchToPhone(capabilities: DeviceCapabilities): DisplayMode =
-    if (capabilities.isTelevision) DisplayMode.PHONE else DisplayMode.AUTO
+    if (capabilities.isTelevision || capabilities.isCar) DisplayMode.PHONE else DisplayMode.AUTO
 
 internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -64,7 +90,9 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
 
 internal object TvMode {
     private const val PREF_KEY = "display_mode"
+    private const val CAR_SAFETY_ACK_KEY = "car_safety_acknowledged"
     private const val FEATURE_PC = "android.hardware.type.pc"
+    private const val FEATURE_AUTOMOTIVE = "android.hardware.type.automotive"
 
     fun read(context: Context): DisplayMode {
         val prefs = context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)
@@ -78,8 +106,11 @@ internal object TvMode {
 
     fun capabilities(context: Context): DeviceCapabilities {
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val config = context.resources.configuration
         val configTelevision =
-            (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+            (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        val configCar =
+            (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR
         val uiModeTelevision =
             uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION || configTelevision
         val pm = context.packageManager
@@ -91,12 +122,17 @@ internal object TvMode {
             hasTelevisionFeature = televisionFeature,
             hasTouchscreen = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN),
             hasPcFeature = pm.hasSystemFeature(FEATURE_PC),
+            uiModeCar = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_CAR || configCar,
+            hasAutomotiveFeature = pm.hasSystemFeature(FEATURE_AUTOMOTIVE),
+            screenWidthDp = config.screenWidthDp,
+            screenHeightDp = config.screenHeightDp,
         )
     }
 
     /** Called in MainActivity.onCreate before setContent so TV boxes enter TvActivity seamlessly. */
     fun redirectFromPhoneIfNeeded(activity: Activity): Boolean {
-        if (resolveRouteForPhoneEntry(read(activity), capabilities(activity)) != ActivityRoute.TV) return false
+        val route = resolveRouteForPhoneEntry(read(activity), capabilities(activity))
+        if (route == ActivityRoute.PHONE) return false
         activity.startActivity(
             Intent(activity, TvActivity::class.java)
                 .setAction(activity.intent?.action?.takeIf { it == ReservationReminder.ACTION_OPEN })
@@ -107,8 +143,20 @@ internal object TvMode {
     }
 
     /** Called in TvActivity.onCreate before setContent if the user explicitly locked phone mode. */
+    fun isCarSurface(context: Context): Boolean =
+        resolveRouteForTvEntry(read(context), capabilities(context)) == ActivityRoute.CAR
+
+    fun carSafetyAcknowledged(context: Context): Boolean =
+        context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)
+            .getBoolean(CAR_SAFETY_ACK_KEY, false)
+
+    fun acknowledgeCarSafety(context: Context) {
+        context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)
+            .edit { putBoolean(CAR_SAFETY_ACK_KEY, true) }
+    }
+
     fun redirectFromTvIfNeeded(activity: Activity): Boolean {
-        if (resolveRouteForTvEntry(read(activity)) != ActivityRoute.PHONE) return false
+        if (resolveRouteForTvEntry(read(activity), capabilities(activity)) != ActivityRoute.PHONE) return false
         activity.startActivity(
             Intent(activity, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
@@ -119,7 +167,7 @@ internal object TvMode {
 
     fun applySelectionFromPhone(activity: Activity, mode: DisplayMode) {
         write(activity, mode)
-        if (resolveRouteForPhoneEntry(mode, capabilities(activity)) == ActivityRoute.TV) {
+        if (resolveRouteForPhoneEntry(mode, capabilities(activity)) != ActivityRoute.PHONE) {
             activity.startActivity(Intent(activity, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             activity.finish()
         }

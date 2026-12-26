@@ -47,10 +47,11 @@ internal fun SeasonSelector(
     dark: Boolean = true,
     browsingId: String? = null,
     onCurrent: (() -> Unit)? = null,
+    largeTouch: Boolean = false,
     onPlay: (RelatedWork) -> Unit,
 ) {
     if (state.detail?.id != detail.id) return
-    SeasonRow(detail.id, rememberSeasonChoices(state), accountModel, dark, browsingId, onCurrent, onPlay)
+    SeasonRow(detail.id, rememberSeasonChoices(state), accountModel, dark, browsingId, onCurrent, largeTouch, onPlay)
 }
 
 @Composable
@@ -71,6 +72,7 @@ internal fun SeasonRow(
     dark: Boolean = true,
     browsingId: String? = null,
     onCurrent: (() -> Unit)? = null,
+    largeTouch: Boolean = false,
     onPlay: (RelatedWork) -> Unit,
 ) {
     if (choices.isEmpty()) return
@@ -82,12 +84,13 @@ internal fun SeasonRow(
             items(choices, key = { it.number }) { choice ->
                 val work = choice.work
                 if (work != null && work.upcoming) {
-                    UpcomingSeason(choice.number, work, accountModel, dark)
+                    UpcomingSeason(choice.number, work, accountModel, dark, largeTouch)
                 } else {
                     SeasonButton(
                         choice.number, dark, current = work == null,
                         browsing = work != null && work.series.id == browsingId,
                         onCurrent = onCurrent,
+                        largeTouch = largeTouch,
                     ) {
                         if (work != null) onPlay(work)
                     }
@@ -98,7 +101,7 @@ internal fun SeasonRow(
 }
 
 @Composable
-private fun UpcomingSeason(number: Int, work: RelatedWork, accountModel: AccountViewModel, dark: Boolean) {
+private fun UpcomingSeason(number: Int, work: RelatedWork, accountModel: AccountViewModel, dark: Boolean, largeTouch: Boolean = false) {
     val account by accountModel.reservationState.collectAsStateWithLifecycle()
     val local by accountModel.localState.collectAsStateWithLifecycle()
     val id = work.series.id
@@ -110,7 +113,7 @@ private fun UpcomingSeason(number: Int, work: RelatedWork, accountModel: Account
             confirming = false
         }
     }
-    SeasonButton(number, dark, action = action, release = work.releaseText.ifBlank { "待上线" }) {
+    SeasonButton(number, dark, action = action, release = work.releaseText.ifBlank { "待上线" }, largeTouch = largeTouch) {
         confirming = true
     }
 }
@@ -124,6 +127,7 @@ private fun SeasonButton(
     onCurrent: (() -> Unit)? = null,
     action: ReservationAction? = null,
     release: String = "",
+    largeTouch: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -150,11 +154,11 @@ private fun SeasonButton(
         Modifier.testTag("season_$number").clip(shape).background(background)
             .then(if (browsing) Modifier.border(1.5.dp, Orange, shape) else Modifier)
             .semantics(mergeDescendants = true) { selected = current }
-            .then(click).heightIn(min = 46.dp).padding(horizontal = 14.dp, vertical = 5.dp),
+            .then(click).heightIn(min = if (largeTouch) 56.dp else 46.dp).padding(horizontal = if (largeTouch) 18.dp else 14.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Text("第${number}季", fontSize = 14.sp, color = text,
+        Text("第${number}季", fontSize = if (largeTouch) 16.sp else 14.sp, color = text,
             fontWeight = if (current) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
         if (action != null) {
             Column {

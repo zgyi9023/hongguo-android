@@ -43,6 +43,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.hongguo.android.DramaCard
 
 internal object TvPalette {
@@ -71,6 +73,7 @@ internal object TvPalette {
 internal val TvFocusSpring = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
 internal val LocalRailFocused = compositionLocalOf { false }
 internal val LocalFocusRail = compositionLocalOf<(() -> Unit)?> { null }
+internal val LocalCarMode = compositionLocalOf { false }
 
 /** Primary / secondary / danger D-pad button with smooth scale and high-contrast focus feedback. */
 @Composable
@@ -87,6 +90,7 @@ internal fun TvButton(
     watched: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val carMode = LocalCarMode.current
     val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, TvFocusSpring, label = "tvBtnScale")
     val bgColor by animateColorAsState(
@@ -146,18 +150,18 @@ internal fun TvButton(
                     drawPath(check, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
                 }
             }
-            .heightIn(min = if (compact) 36.dp else 42.dp)
-            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
+            .heightIn(min = if (carMode) 56.dp else if (compact) 36.dp else 42.dp)
+            .padding(horizontal = if (carMode) 18.dp else if (compact) 12.dp else 16.dp, vertical = if (carMode) 10.dp else if (compact) 6.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 15.dp else 17.dp), tint = textColor)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (carMode) 20.dp else if (compact) 15.dp else 17.dp), tint = textColor)
         }
         Text(
             text = label,
             color = textColor,
-            fontSize = if (compact) 13.5.sp else 14.5.sp,
+            fontSize = if (carMode) 16.sp else if (compact) 13.5.sp else 14.5.sp,
             fontWeight = if (focused || primary || selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -177,6 +181,7 @@ internal fun TvChip(
     enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val carMode = LocalCarMode.current
     val shape = RoundedCornerShape(999.dp)
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, TvFocusSpring, label = "tvChipScale")
     val bgColor by animateColorAsState(
@@ -210,8 +215,8 @@ internal fun TvChip(
             .background(bgColor)
             .border(if (focused) 2.dp else 1.dp, borderColor, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .heightIn(min = if (carMode) 56.dp else 36.dp)
+            .padding(horizontal = if (carMode) 18.dp else 14.dp, vertical = if (carMode) 10.dp else 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -221,7 +226,7 @@ internal fun TvChip(
         Text(
             text = label,
             color = textColor,
-            fontSize = 14.sp,
+            fontSize = if (carMode) 16.sp else 14.sp,
             fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -294,7 +299,8 @@ internal fun TvPosterCard(
                 .background(TvPalette.SurfaceElevated),
         ) {
             AsyncImage(
-                model = card.cover,
+                model = ImageRequest.Builder(LocalContext.current).data(card.cover)
+                    .size(360, 500).crossfade(false).build(),
                 contentDescription = card.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -399,6 +405,7 @@ internal fun TvSettingRow(
     enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val carMode = LocalCarMode.current
     val shape = RoundedCornerShape(12.dp)
     val scale by animateFloatAsState(if (focused) 1.02f else 1f, TvFocusSpring, label = "tvRowScale")
     val bgColor by animateColorAsState(
@@ -421,7 +428,8 @@ internal fun TvSettingRow(
             .background(bgColor)
             .border(if (focused) 2.5.dp else 1.dp, if (focused) TvPalette.FocusRing else TvPalette.Line, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .heightIn(min = if (carMode) 64.dp else 0.dp)
+            .padding(horizontal = 16.dp, vertical = if (carMode) 14.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -491,6 +499,7 @@ internal fun TvStatTile(
     icon: ImageVector? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val carMode = LocalCarMode.current
     val shape = RoundedCornerShape(12.dp)
     val scale by animateFloatAsState(if (focused) 1.04f else 1f, TvFocusSpring, label = "tvTileScale")
     val bgColor by animateColorAsState(
@@ -507,7 +516,8 @@ internal fun TvStatTile(
             .background(bgColor)
             .border(if (focused) 2.5.dp else 1.dp, if (focused) TvPalette.FocusRing else TvPalette.Line, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .heightIn(min = if (carMode) 72.dp else 0.dp)
+            .padding(horizontal = 14.dp, vertical = if (carMode) 14.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -540,11 +550,13 @@ internal fun TvAmbientBackdrop(
     modifier: Modifier = Modifier,
     alpha: Float = 0.42f,
 ) {
+    val carMode = LocalCarMode.current
     Box(modifier.fillMaxSize()) {
         if (!coverUrl.isNullOrBlank()) {
-            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(36.dp) else Modifier
+            val blurMod = if (!carMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(36.dp) else Modifier
             AsyncImage(
-                model = coverUrl,
+                model = ImageRequest.Builder(LocalContext.current).data(coverUrl)
+                    .size(if (carMode) 480 else 960, if (carMode) 270 else 540).crossfade(false).build(),
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
@@ -576,6 +588,7 @@ internal fun TvSideSheet(
     subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val carMode = LocalCarMode.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -590,7 +603,7 @@ internal fun TvSideSheet(
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(widthFraction)
+                    .fillMaxWidth(if (carMode) maxOf(widthFraction, 0.52f) else widthFraction)
                     .background(Color(0xF81B1820))
                     .border(1.dp, TvPalette.Line)
                     .padding(horizontal = 24.dp, vertical = 22.dp),
@@ -603,7 +616,7 @@ internal fun TvSideSheet(
                             Text(subtitle, fontSize = 12.5.sp, color = TvPalette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Text("按返回键关闭", color = TvPalette.Muted, fontSize = 12.5.sp)
+                    if (carMode) TvButton("关闭", onDismiss, compact = true) else Text("按返回键关闭", color = TvPalette.Muted, fontSize = 12.5.sp)
                 }
                 content()
             }
@@ -627,6 +640,7 @@ internal fun TvConfirmDialog(
     confirmTag: String? = null,
     dismissTag: String? = null,
     extraTag: String? = null,
+    onDismissButton: (() -> Unit)? = null,
 ) {
     val safeFocus = remember { FocusRequester() }
     Dialog(
@@ -662,7 +676,7 @@ internal fun TvConfirmDialog(
                 ) {
                     TvButton(
                         label = dismissLabel,
-                        onClick = onDismiss,
+                        onClick = onDismissButton ?: onDismiss,
                         modifier = Modifier
                             .focusRequester(safeFocus)
                             .then(if (dismissTag != null) Modifier.testTag(dismissTag) else Modifier),

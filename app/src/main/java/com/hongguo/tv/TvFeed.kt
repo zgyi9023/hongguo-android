@@ -43,6 +43,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.android.*
 import com.hongguo.api.service.Stream
@@ -167,9 +168,10 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
     val current = ordered.indexOfFirst { it.id == cursor }.takeIf { it >= 0 }
         ?: index.coerceIn(0, ordered.lastIndex.coerceAtLeast(0))
     val card = ordered.getOrNull(current)
+    val carMode = LocalCarMode.current
 
     var retry by remember(card?.id) { mutableIntStateOf(0) }
-    val preview = tvPreview(card.takeIf { state.selectedCard == null && !state.playerOpen }, model, retry)
+    val preview = tvPreview(card.takeIf { !carMode && state.selectedCard == null && !state.playerOpen }, model, retry)
     val railFocused by rememberUpdatedState(LocalRailFocused.current)
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val railListState = rememberLazyListState()
@@ -411,7 +413,12 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = if (continueMode) "按确认键续播上次进度" else "左右选片自动试看 · OK 立即播放",
+                            text = when {
+                                carMode && continueMode -> "点海报续播上次进度"
+                                carMode -> "点海报立即播放 · 点详情选季选集"
+                                continueMode -> "按确认键续播上次进度"
+                                else -> "左右选片自动试看 · OK 立即播放"
+                            },
                             color = TvPalette.Muted,
                             fontSize = 12.5.sp,
                         )
@@ -421,7 +428,7 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            modifier = Modifier.fillMaxWidth().height(178.dp),
+                            modifier = Modifier.fillMaxWidth().height(if (carMode) 214.dp else 178.dp),
                         ) {
                             itemsIndexed(state.history.take(12), key = { _, e -> e.card.id }) { idx, entry ->
                                 val progressFraction = when {
@@ -439,7 +446,7 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
                                     card = entry.card,
                                     onClick = { model.openLibrary(entry) },
                                     modifier = Modifier
-                                        .width(106.dp)
+                                        .width(if (carMode) 128.dp else 106.dp)
                                         .onPreviewKeyEvent { ev ->
                                             if (idx == 0 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && focusRail != null) {
                                                 focusRail(); true
@@ -456,7 +463,7 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
                             state = railListState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            modifier = Modifier.fillMaxWidth().height(178.dp),
+                            modifier = Modifier.fillMaxWidth().height(if (carMode) 214.dp else 178.dp),
                         ) {
                             itemsIndexed(ordered, key = { _, item -> item.id }) { idx, item ->
                                 val isCurrent = idx == current
@@ -464,7 +471,7 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
                                     card = item,
                                     onClick = { playCard(item) },
                                     modifier = Modifier
-                                        .width(106.dp)
+                                        .width(if (carMode) 128.dp else 106.dp)
                                         .then(if (isCurrent) Modifier.focusRequester(entryFocus) else Modifier)
                                         .onPreviewKeyEvent { ev ->
                                             if (idx == 0 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && focusRail != null) {
@@ -491,6 +498,7 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun PreviewStage(card: DramaCard, preview: TvPreview, modifier: Modifier) {
+    val carMode = LocalCarMode.current
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier
@@ -501,7 +509,8 @@ private fun PreviewStage(card: DramaCard, preview: TvPreview, modifier: Modifier
     ) {
         if (!preview.rendered) {
             AsyncImage(
-                model = card.cover,
+                model = ImageRequest.Builder(LocalContext.current).data(card.cover)
+                    .size(540, 750).crossfade(false).build(),
                 contentDescription = card.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -535,6 +544,7 @@ private fun PreviewStage(card: DramaCard, preview: TvPreview, modifier: Modifier
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))),
         )
         val badgeText = when {
+            carMode -> "精选剧集"
             preview.failed -> "试看暂不可用"
             preview.rendered -> "第 1 集试看 · ${if (preview.muted) "静音" else "有声"}"
             else -> "准备试看…"

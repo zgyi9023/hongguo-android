@@ -11,6 +11,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +56,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.hongguo.account.AccountViewModel
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.android.*
@@ -160,6 +166,12 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
         }
     }
 
+    if (LocalCarMode.current) {
+        CarWatchDetail(state, model, account, browse) { chooser = true }
+        if (chooser) TvEpisodeChooser(state, model, account, { chooser = false }, returnsToDetail = true)
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(TvPalette.Canvas)) {
         TvAmbientBackdrop(detail?.cover ?: card.cover, alpha = 0.45f)
 
@@ -185,7 +197,8 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                         .border(1.dp, TvPalette.Line, RoundedCornerShape(14.dp)),
                 ) {
                     AsyncImage(
-                        model = detail?.cover ?: card.cover,
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(detail?.cover ?: card.cover).size(420, 580).crossfade(false).build(),
                         contentDescription = card.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
@@ -357,6 +370,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                         detail, state, account,
                         browsingId = browse.work?.series?.id,
                         onCurrent = { browse.clear() },
+                        largeTouch = LocalCarMode.current,
                     ) { work -> browse.browse(work) }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(2.dp)) {
                         for (row in (start until end).chunked(10)) {
@@ -396,6 +410,191 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
     }
 
     if (chooser) TvEpisodeChooser(state, model, account, { chooser = false }, returnsToDetail = true)
+}
+
+
+/** Car detail: fixed information column + independently scrolling season/episode column. */
+@Composable
+private fun CarWatchDetail(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    account: AccountViewModel,
+    browse: SeasonBrowseState,
+    openChooser: () -> Unit,
+) {
+    val card = state.selectedCard ?: return
+    val detail = state.detail
+    val episodes = detail?.episodes.orEmpty()
+    val current = episodes.getOrNull(state.episodePosition)
+    var inlineGroup by rememberSaveable(card.id) { mutableIntStateOf(0) }
+    LaunchedEffect(browse.detail?.id) { if (browse.detail != null) inlineGroup = 0 }
+    LaunchedEffect(state.episodePosition, episodes.size, browse.work) {
+        if (browse.work == null && episodes.isNotEmpty() && state.episodePosition in episodes.indices) {
+            inlineGroup = state.episodePosition / 20
+        }
+    }
+    Box(Modifier.fillMaxSize().background(TvPalette.Canvas).testTag("car_detail")) {
+        TvAmbientBackdrop(detail?.cover ?: card.cover, alpha = 0.32f)
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(26.dp),
+        ) {
+            Column(
+                Modifier.weight(0.92f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Top) {
+                    Box(
+                        Modifier.width(150.dp).aspectRatio(0.72f).clip(RoundedCornerShape(14.dp))
+                            .background(TvPalette.SurfaceElevated)
+                            .border(1.dp, TvPalette.Line, RoundedCornerShape(14.dp)),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(detail?.cover ?: card.cover).size(420, 580).crossfade(false).build(),
+                            contentDescription = card.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val heat = detail?.heatText?.takeIf { it.isNotBlank() }
+                            ?: detail?.hotScore?.takeIf { it > 0 }?.let { "热度 ${formatRailCount(it, "")}" }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!heat.isNullOrBlank()) DetailMetaTag(heat, highlight = true)
+                            val count = episodes.size.takeIf { it > 0 } ?: card.episodeCount
+                            if (count > 0) DetailMetaTag("全 $count 集")
+                            detail?.serializing?.let { DetailMetaTag(if (it) "连载中" else "已完结") }
+                        }
+                        Text(
+                            detail?.title ?: card.title,
+                            color = Color.White, fontSize = 30.sp, lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        (detail?.summary ?: card.summary).takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = Color(0xFFD7CFD2), fontSize = 15.sp, lineHeight = 23.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (state.loadingDetail) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = TvPalette.Peach)
+                        Text("正在获取剧集信息…", color = TvPalette.Muted, fontSize = 15.sp)
+                    }
+                }
+                state.detailError?.let { err ->
+                    Text(err, color = TvPalette.DangerInk, fontSize = 15.sp)
+                    TvButton("重试", model::retryDetails, primary = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (current != null) {
+                        TvButton(
+                            label = if (state.resumePositionMs > 5_000L) "继续播放 第 ${current.index} 集" else "播放第 ${current.index} 集",
+                            onClick = { model.playEpisode(state.episodePosition) },
+                            modifier = Modifier.weight(1f).testTag("car_detail_play"),
+                            primary = true, icon = AppIcons.PlayFilled,
+                        )
+                        TvButton("全部选集", openChooser, icon = AppIcons.FormatListBulleted)
+                    }
+                    val favorited = state.chaseFavorites.any { it.entry.card.id == card.id }
+                    TvButton(
+                        label = if (favorited) "已收藏" else "收藏",
+                        onClick = { model.toggleFavorite(card) },
+                        selected = favorited,
+                        icon = if (favorited) AppIcons.StarFilled else AppIcons.Star,
+                    )
+                }
+                detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+                    Text("演职员", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cast.take(8).forEach { member ->
+                            val label = if (member.role.isBlank()) member.name else "${member.name} 饰 ${member.role}"
+                            Box(
+                                Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x18FFFFFF))
+                                    .border(1.dp, TvPalette.Line, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            ) { Text(label, color = Color(0xFFE1D9DC), fontSize = 14.sp, maxLines = 1) }
+                        }
+                    }
+                }
+                RelatedWorksSection(state, model, account)
+                Spacer(Modifier.height(12.dp))
+            }
+
+            Column(
+                Modifier.weight(1.08f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (detail == null || episodes.isEmpty()) {
+                    Text(
+                        if (state.loadingDetail) "正在加载选集…" else "暂时没有可播放的集数",
+                        color = TvPalette.Muted, fontSize = 16.sp,
+                    )
+                } else {
+                    val shownDetail = browse.detail ?: detail
+                    val shownEpisodes = shownDetail.episodes
+                    val watchedEntry = state.history.firstOrNull { it.card.id == shownDetail.id }
+                    val totalGroups = (shownEpisodes.size + 19) / 20
+                    val safeGroup = inlineGroup.coerceIn(0, (totalGroups - 1).coerceAtLeast(0))
+                    val start = safeGroup * 20
+                    val end = minOf(start + 20, shownEpisodes.size)
+                    Text(
+                        when {
+                            browse.loading -> "正在加载第 ${browse.work?.seasonNumber} 季…"
+                            browse.error != null -> browse.error!!
+                            browse.work != null -> "第 ${browse.work?.seasonNumber} 季选集（浏览中，点集播放）"
+                            else -> "选季选集"
+                        },
+                        color = if (browse.error != null) TvPalette.DangerInk else Color.White,
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    )
+                    SeasonSelector(
+                        detail, state, account,
+                        browsingId = browse.work?.series?.id,
+                        onCurrent = { browse.clear() },
+                        largeTouch = true,
+                    ) { work -> browse.browse(work) }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (g in 0 until totalGroups) {
+                            val a = g * 20 + 1
+                            val b = minOf(a + 19, shownEpisodes.size)
+                            TvChip("$a–$b", selected = g == safeGroup, onClick = { inlineGroup = g })
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (row in (start until end).chunked(5)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { idx ->
+                                    val isCurrent = browse.work == null && idx == state.episodePosition
+                                    TvButton(
+                                        label = "${shownEpisodes[idx].index}",
+                                        onClick = {
+                                            val work = browse.work
+                                            val browsed = browse.detail
+                                            if (work != null && browsed != null) {
+                                                model.playBrowsedSeasonEpisode(work, browsed, idx, returnsToDetail = true)
+                                            } else if (work == null) model.playEpisode(idx)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        selected = isCurrent,
+                                        compact = true,
+                                        watched = !isCurrent &&
+                                            watchedEntry?.isWatchedEpisode(shownEpisodes[idx].index) == true,
+                                    )
+                                }
+                                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        TvKeyHintsBar("触控选季只浏览 · 点集播放 · 返回上一页", Modifier.align(Alignment.BottomEnd))
+    }
 }
 
 @Composable
@@ -527,6 +726,7 @@ internal fun TvEpisodeChooser(
                 detail, state, account,
                 browsingId = browse.work?.series?.id,
                 onCurrent = { browse.clear() },
+                largeTouch = LocalCarMode.current,
             ) { work -> browse.browse(work) }
             for (row in (start until end).chunked(5)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -736,6 +936,8 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
     var seekHudToken by remember { mutableIntStateOf(0) }
     var clockText by remember { mutableStateOf("") }
 
+    val carMode = LocalCarMode.current
+    val pictureInteraction = remember { MutableInteractionSource() }
     val picture = remember { FocusRequester() }
     val actionFocus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
@@ -897,11 +1099,22 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             DanmakuOverlay(
                 detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
                 bandHeightPx = with(LocalDensity.current) { band.toPx() },
-                modifier = Modifier.fillMaxWidth().height(band),
+                modifier = if (carMode) {
+                    Modifier.align(Alignment.TopCenter).width(maxHeight * 0.5625f).height(band)
+                } else Modifier.fillMaxWidth().height(band),
             )
         }
 
-        if (!chrome) {
+        if (carMode) {
+            // Touch layer sits above the video but below chrome/HUD siblings,
+            // so control buttons keep their own clicks.
+            Box(
+                Modifier.fillMaxSize().clickable(
+                    interactionSource = pictureInteraction,
+                    indication = null,
+                ) { chrome = !chrome || state.playbackError != null; activity++ },
+            )
+        } else if (!chrome) {
             Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
         }
 
@@ -1028,8 +1241,11 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     )
                     .padding(horizontal = 36.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (carMode) {
+                    TvButton("返回", model::closePlayer, icon = AppIcons.ChevronLeft, compact = true)
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         detail.title,
@@ -1089,6 +1305,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     positionMs = playback.positionMs,
                     durationMs = playback.durationMs,
                     onSeekDelta = { delta -> seek(delta, showHud = false) },
+                    onSeekAbsolute = { target -> activity++; playback.player?.seekTo(target) },
                     onToggle = ::toggle,
                 )
 
@@ -1233,7 +1450,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             LaunchedEffect(Unit) { runCatching { panelFocus.requestFocus() } }
         }
         "倍速" -> TvSpeedDialog(state.playbackSpeed, model::setPlaybackSpeed) { panel = "" }
-        "弹幕" -> TvSideSheet("弹幕设置", { panel = "" }, subtitle = "方向键即时调整，无需退出播放") {
+        "弹幕" -> TvSideSheet("弹幕设置", { panel = "" }, subtitle = if (carMode) "点按即时调整，无需退出播放" else "方向键即时调整，无需退出播放") {
             TvDanmakuSettingsPanel(state.danmaku, model::setDanmaku)
         }
     }
@@ -1244,11 +1461,14 @@ private fun TvPlayerSeekBar(
     positionMs: Long,
     durationMs: Long,
     onSeekDelta: (Long) -> Unit,
+    onSeekAbsolute: (Long) -> Unit = {},
     onToggle: () -> Unit,
 ) {
+    val carMode = LocalCarMode.current
     var focused by remember { mutableStateOf(false) }
+    var previewRatio by remember { mutableStateOf<Float?>(null) }
     val focusManager = LocalFocusManager.current
-    val ratio = if (durationMs > 0) (positionMs / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val ratio = previewRatio ?: if (durationMs > 0) (positionMs / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val shape = RoundedCornerShape(999.dp)
 
     Row(
@@ -1257,7 +1477,7 @@ private fun TvPlayerSeekBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            libraryPositionLabel(positionMs),
+            libraryPositionLabel(if (previewRatio != null) (durationMs * previewRatio!!).toLong() else positionMs),
             color = if (focused) TvPalette.Peach else Color.White,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1265,7 +1485,7 @@ private fun TvPlayerSeekBar(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(26.dp)
+                .height(if (carMode) 56.dp else 26.dp)
                 .clip(shape)
                 .background(if (focused) Color(0x28FFFFFF) else Color.Transparent)
                 .border(if (focused) 2.dp else 0.dp, if (focused) TvPalette.FocusRing else Color.Transparent, shape)
@@ -1290,7 +1510,33 @@ private fun TvPlayerSeekBar(
                         else -> false
                     }
                 }
-                .clickable(enabled = durationMs > 0, role = Role.Button) { onSeekDelta(10_000L) }
+                .then(
+                    if (carMode) Modifier
+                        .pointerInput(durationMs) {
+                            detectTapGestures { offset ->
+                                if (durationMs > 0 && size.width > 0) {
+                                    onSeekAbsolute((durationMs * (offset.x / size.width.toFloat()).coerceIn(0f, 1f)).toLong())
+                                }
+                            }
+                        }
+                        .pointerInput(durationMs) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    if (size.width > 0) previewRatio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                },
+                                onDrag = { change, _ ->
+                                    if (size.width > 0) previewRatio = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    previewRatio?.let { onSeekAbsolute((durationMs * it).toLong()) }
+                                    previewRatio = null
+                                },
+                                onDragCancel = { previewRatio = null },
+                            )
+                        }
+                    else Modifier.clickable(enabled = durationMs > 0, role = Role.Button) { onSeekDelta(10_000L) },
+                )
                 .padding(horizontal = 8.dp)
                 .testTag("tv_player_seekbar"),
             contentAlignment = Alignment.CenterStart,
@@ -1298,7 +1544,7 @@ private fun TvPlayerSeekBar(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(if (focused) 6.dp else 4.5.dp)
+                    .height(if (carMode) 8.dp else if (focused) 6.dp else 4.5.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.28f)),
             ) {
@@ -1312,7 +1558,7 @@ private fun TvPlayerSeekBar(
             }
             if (durationMs > 0) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val thumbSize = if (focused) 14.dp else 10.dp
+                    val thumbSize = if (carMode) 22.dp else if (focused) 14.dp else 10.dp
                     val xOffset = (maxWidth - thumbSize) * ratio
                     Box(
                         Modifier
@@ -1330,7 +1576,9 @@ private fun TvPlayerSeekBar(
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
         )
-        if (focused) {
+        if (carMode) {
+            Text("拖动进度", color = TvPalette.Peach, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        } else if (focused) {
             Text("←/→ 拖动", color = TvPalette.Peach, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }

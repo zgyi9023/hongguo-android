@@ -108,6 +108,7 @@ private fun MyPage(
     val user by account.state.collectAsStateWithLifecycle()
     val signed = user.sessionStatus == AccountSessionStatus.LOGGED_IN
     val update = updateState.update
+    val carMode = LocalCarMode.current
     val focusRail = LocalFocusRail.current
     var showSpeed by rememberSaveable { mutableStateOf(false) }
 
@@ -327,7 +328,7 @@ private fun MyPage(
                 )
                 TvSettingRow(
                     title = "启动时自动检查更新",
-                    subtitle = "打开电视版时静默检测新版本",
+                    subtitle = if (carMode) "打开车机版时静默检测新版本" else "打开电视版时静默检测新版本",
                     value = if (updateState.automaticChecksEnabled) "已开启" else "已关闭",
                     activeValue = updateState.automaticChecksEnabled,
                     onClick = { updateModel.setAutomaticChecksEnabled(!updateState.automaticChecksEnabled) },
@@ -349,7 +350,7 @@ private fun MyPage(
                 )
                 TvSettingRow(
                     title = "界面形态切换",
-                    subtitle = "如在触屏平板或手机使用，可切换回手机界面",
+                    subtitle = if (carMode) "误判为车机时可切回手机界面；也可在手机界面设置中改回自动/车机" else "如在触屏平板或手机使用，可切换回手机界面",
                     value = "切换为手机界面",
                     activeValue = false,
                     onClick = onSwitchToPhone,

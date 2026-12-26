@@ -43,6 +43,7 @@ class TvModeTest {
         assertEquals(DisplayMode.AUTO, DisplayMode.fromKey("auto"))
         assertEquals(DisplayMode.PHONE, DisplayMode.fromKey("phone"))
         assertEquals(DisplayMode.TV, DisplayMode.fromKey("tv"))
+        assertEquals(DisplayMode.CAR, DisplayMode.fromKey("car"))
     }
 
     @Test fun televisionDetectionCoversAndroidTvAndDomesticBoxesWithoutFlaggingPhonesOrPc() {
@@ -67,9 +68,27 @@ class TvModeTest {
         assertEquals(ActivityRoute.PHONE, resolveRouteForPhoneEntry(DisplayMode.PHONE, androidTv))
     }
 
+    @Test fun carDetectionCoversEcarxLandscapeWithoutFlaggingPhoneLandscape() {
+        val ecarx = phone.copy(screenWidthDp = 1280, screenHeightDp = 720)
+        val ecarxMdpi = phone.copy(screenWidthDp = 1920, screenHeightDp = 1080)
+        val phoneLandscape = phone.copy(screenWidthDp = 915, screenHeightDp = 412)
+        val automotive = phone.copy(uiModeCar = true, screenWidthDp = 800, screenHeightDp = 480)
+        assertTrue(ecarx.isCar)
+        assertTrue(ecarxMdpi.isCar)
+        assertFalse(phoneLandscape.isCar)
+        assertTrue(automotive.isCar)
+        assertFalse(automotive.isTelevision)
+        assertEquals(ActivityRoute.CAR, resolveRouteForPhoneEntry(DisplayMode.AUTO, ecarx))
+        assertEquals(ActivityRoute.CAR, resolveRouteForPhoneEntry(DisplayMode.CAR, phone))
+        assertEquals(ActivityRoute.PHONE, resolveRouteForPhoneEntry(DisplayMode.PHONE, ecarx))
+        assertEquals(ActivityRoute.CAR, resolveRouteForTvEntry(DisplayMode.AUTO, ecarx))
+        assertEquals(DisplayMode.PHONE, modeForSwitchToPhone(ecarx))
+    }
+
     @Test fun tvEntryStaysInTvUnlessExplicitlyLockedToPhone() {
         assertEquals(ActivityRoute.TV, resolveRouteForTvEntry(DisplayMode.AUTO))
         assertEquals(ActivityRoute.TV, resolveRouteForTvEntry(DisplayMode.TV))
+        assertEquals(ActivityRoute.CAR, resolveRouteForTvEntry(DisplayMode.CAR))
         assertEquals(ActivityRoute.PHONE, resolveRouteForTvEntry(DisplayMode.PHONE))
     }
 

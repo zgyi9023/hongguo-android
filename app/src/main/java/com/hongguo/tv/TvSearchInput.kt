@@ -75,7 +75,8 @@ internal fun TvSearchWorkspace(
     val resultFocus = remember { FocusRequester() }
     val firstKeyFocus = remember { FocusRequester() }
     var moveToResults by remember { mutableStateOf(false) }
-    var showSystemIme by remember { mutableStateOf(false) }
+    val carMode = LocalCarMode.current
+    var showSystemIme by remember(carMode) { mutableStateOf(carMode) }
     val imeFocus = remember { FocusRequester() }
     val syllables = rememberPinyinSyllables()
 
@@ -116,7 +117,7 @@ internal fun TvSearchWorkspace(
         ) {
             Text("搜索", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
-                "左侧遥控器键盘输拼音选字，右侧实时浏览结果",
+                if (carMode) "点输入框用车机键盘搜索，也可点左侧拼音键盘" else "左侧遥控器键盘输拼音选字，右侧实时浏览结果",
                 color = TvPalette.Muted,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -225,7 +226,7 @@ internal fun TvSearchWorkspace(
 
                     // Bottom action row: Delete, Clear, Search / Cancel
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        modifier = Modifier.fillMaxWidth().height(if (carMode) 56.dp else 38.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         TvButton(
@@ -295,7 +296,7 @@ internal fun TvSearchWorkspace(
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 contentPadding = PaddingValues(vertical = 2.dp),
-                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                                modifier = Modifier.fillMaxWidth().height(if (carMode) 56.dp else 38.dp),
                             ) {
                                 items(candidates.length) { idx ->
                                     val word = candidates[idx].toString()
@@ -305,7 +306,7 @@ internal fun TvSearchWorkspace(
                                             editQuery(localQuery.dropLast(suffix.length) + word)
                                             runCatching { firstKeyFocus.requestFocus() }
                                         },
-                                        modifier = Modifier.widthIn(min = 42.dp).testTag("tv_char_$word"),
+                                        modifier = Modifier.widthIn(min = if (carMode) 56.dp else 42.dp).testTag("tv_char_$word"),
                                         compact = true,
                                     )
                                 }

@@ -701,7 +701,7 @@ internal fun SystemSettingsScreen(
             Column {
                 SettingsHubRow(
                     title = "外观设置",
-                    subtitle = "主题样式、外观模式、底栏与电视模式",
+                    subtitle = "主题样式、外观模式、底栏与界面模式",
                     pill = state.themeStyle.label,
                     icon = AppIcons.Palette,
                     iconBg = SoftOrange,
@@ -2246,7 +2246,7 @@ private fun DisplayModeSetting() {
             }
         }
         Text(
-            text = "自动识别电视与机顶盒；选择「电视」可立即切换至遥控器大屏界面，在电视版「我的」中可随时切回。",
+            text = "自动识别电视、机顶盒与横屏车机；选择「电视」进入遥控器大屏界面，选择「车机」进入横屏触控大按钮界面。误判时选「手机」锁定，在大屏版「我的」中也可切回。",
             color = Muted,
             fontSize = 12.sp,
             lineHeight = 19.sp,

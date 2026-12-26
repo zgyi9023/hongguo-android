@@ -75,6 +75,7 @@ class TvActivity : ComponentActivity() {
             pendingOpenReservations = true
         }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+        val carMode = TvMode.isCarSurface(this)
         setContent {
             val model: HongguoViewModel = viewModel()
             LaunchedEffect(pendingOpenReservations) {
@@ -91,7 +92,9 @@ class TvActivity : ComponentActivity() {
                         .displayCutoutPadding()
                         .semantics { testTagsAsResourceId = true },
                 ) {
-                    TelevisionApp(this@TvActivity, model)
+                    CompositionLocalProvider(LocalCarMode provides carMode) {
+                        TelevisionApp(this@TvActivity, model, carMode)
+                    }
                 }
             }
         }
@@ -117,13 +120,16 @@ private val sections = listOf(
 )
 
 @Composable
-private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) {
+private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel, carMode: Boolean = false) {
     val account: AccountViewModel = viewModel()
     val updateModel: UpdateViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
     val accountState by account.state.collectAsStateWithLifecycle()
     val updateState by updateModel.state.collectAsStateWithLifecycle()
     val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
+    var showCarSafety by remember(carMode) {
+        mutableStateOf(carMode && !TvMode.carSafetyAcknowledged(activity))
+    }
     LaunchedEffect(signedIn) { model.onAccountSession(signedIn) }
     AccountForegroundEffect(account, accountState.sessionStatus)
     LaunchedEffect(account, activity) {
@@ -185,7 +191,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                     AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS -> model.closeMyLibrary()
                     else -> model.selectTab(AppTab.HOME)
                 }
-                !railFocused -> focusRail()
+                !carMode && !railFocused -> focusRail()
                 active != AppTab.HOME -> {
                     model.selectTab(AppTab.HOME)
                     runCatching { railTargets.getValue(AppTab.HOME).requestFocus() }
@@ -203,7 +209,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
         }
 
         val railWidth by animateDpAsState(
-            targetValue = if (railFocused) ExpandedRailWidth else CollapsedRailWidth,
+            targetValue = if (carMode || railFocused) ExpandedRailWidth else CollapsedRailWidth,
             animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
             label = "tvRailWidth",
         )
@@ -214,7 +220,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(start = CollapsedRailWidth)
+                        .padding(start = if (carMode) ExpandedRailWidth else CollapsedRailWidth)
                         .focusRequester(contentGroup)
                         .focusGroup(),
                 ) {
@@ -277,13 +283,13 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                 ) {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(34.dp))
                     AnimatedVisibility(
-                        visible = railFocused,
+                        visible = carMode || railFocused,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(100)),
                     ) {
                         Column {
                             Text("红三方", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text("电视版", color = TvPalette.Muted, fontSize = 11.5.sp, maxLines = 1)
+                            Text(if (carMode) "车机版" else "电视版", color = TvPalette.Muted, fontSize = 11.5.sp, maxLines = 1)
                         }
                     }
                 }
@@ -316,7 +322,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp),
+                            .height(if (carMode) 60.dp else 44.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         // Active tab accent bar on the far left edge
@@ -359,14 +365,14 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                                 tint = itemInk,
                             )
                             AnimatedVisibility(
-                                visible = railFocused,
+                                visible = carMode || railFocused,
                                 enter = fadeIn(tween(150)),
                                 exit = fadeOut(tween(90)),
                             ) {
                                 Text(
                                     text = dest.label,
                                     color = itemInk,
-                                    fontSize = 15.5.sp,
+                                    fontSize = if (carMode) 17.sp else 15.5.sp,
                                     fontWeight = if (itemFocused || isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -379,6 +385,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
 
             // Contextual remote hints at bottom-right
             val hintText = when {
+                carMode -> "触控操作 · 请停车观看，行车中请勿观看视频"
                 railFocused -> "↑/↓ 切换栏目 · →/OK 进入内容 · 返回 退出"
                 tab == AppTab.HOME -> "←/→ 横向选片并自动试看 · OK 立即播放 · ↑ 舞台操作 · 返回 侧栏"
                 tab == AppTab.SEARCH -> "方向键 键盘选字/浏览 · OK 确认 · 最左 ← 或返回 侧栏"
@@ -394,6 +401,24 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
         }
     }
 
+    if (showCarSafety) {
+        TvConfirmDialog(
+            title = "停车观看提醒",
+            message = "请停车观看，行车中请勿观看视频。\n\n本应用不读取车速状态，请驾驶员自觉遵守交通法规。",
+            confirmLabel = "我知道了",
+            onConfirm = { showCarSafety = false },
+            onDismiss = { showCarSafety = false },
+            dismissLabel = "不再提示",
+            extraLabel = null,
+            modifier = Modifier.testTag("car_safety_dialog"),
+            confirmTag = "car_safety_ok",
+            dismissTag = "car_safety_never",
+            onDismissButton = {
+                TvMode.acknowledgeCarSafety(activity)
+                showCarSafety = false
+            },
+        )
+    }
     TvUpdateDialog(updateState, updateModel, activity)
     TvReservationResultDialog(accountState.reservationResult, account::consumeReservationResult)
     TvFavoriteRemovalDialog(

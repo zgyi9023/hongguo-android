@@ -312,7 +312,7 @@ internal fun TvCatalogGrid(
     ranks: Map<String, Int> = emptyMap(),
     firstFocus: FocusRequester? = null,
     focusRail: (() -> Unit)? = null,
-    columns: GridCells = GridCells.Adaptive(minSize = 148.dp),
+    columns: GridCells? = null,
 ) {
     var returnId by rememberSaveable { mutableStateOf("") }
     val restore = remember { FocusRequester() }
@@ -328,8 +328,9 @@ internal fun TvCatalogGrid(
             }
     }
 
+    val carMode = LocalCarMode.current
     LazyVerticalGrid(
-        columns = columns,
+        columns = columns ?: GridCells.Adaptive(minSize = if (carMode) 176.dp else 148.dp),
         state = layout,
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
