@@ -70,7 +70,10 @@ internal object TvPalette {
     val Bronze = Color(0xFFCF8552)
 }
 
-internal val TvFocusSpring = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+// Critically damped: damping < 1 overshoots the focus scale and the focused
+// item (and visually the whole list around it) bounces up/down on every
+// left/right focus move. No overshoot = highlight changes, nothing shakes.
+internal val TvFocusSpring = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)
 internal val LocalRailFocused = compositionLocalOf { false }
 internal val LocalFocusRail = compositionLocalOf<(() -> Unit)?> { null }
 internal val LocalCarMode = compositionLocalOf { false }

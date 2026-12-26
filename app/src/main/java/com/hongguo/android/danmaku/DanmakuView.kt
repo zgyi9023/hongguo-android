@@ -115,6 +115,21 @@ internal class DanmakuView(
     private var linePitch = 1.12f
     private var userAlpha = 255
     private var effect = DanmakuPrefs.EFFECT_DEFAULT
+    /**
+     * Big-screen (TV/car) low-power rendering: the layer is 1920px wide over
+     * hardware-decoded video and weak TV GPUs (e.g. MT9662) stutter when it
+     * re-composites at full VSync with many comments. Caps frame rate at
+     * 30fps, on-screen count and tracks, and bitmap rasterisation per frame.
+     * Visual settings (font/opacity/coverage) stay user-controlled.
+     */
+    var lowPowerMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            relayout()
+            invalidate()
+        }
+    private var lastStepNanos = 0L
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -264,6 +279,7 @@ internal class DanmakuView(
     init {
         isFocusable = false
         visibility = GONE
+        setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
     private fun configureStylePaints(alpha: Int) {
@@ -331,7 +347,7 @@ internal class DanmakuView(
 
     private fun buildItemBitmapWithinBudget(item: Active) {
         if (item.bitmap != null || item.bitmapAttempted) return
-        if (bitmapsBuiltThisFrame >= MAX_BITMAPS_PER_FRAME) return
+        if (bitmapsBuiltThisFrame >= maxBitmapsPerFrame()) return
         if (active.size > MAX_CACHED_BITMAPS) return
         buildItemBitmap(item)
         item.bitmapAttempted = true
@@ -473,7 +489,8 @@ internal class DanmakuView(
         val ink = (metrics.descent - metrics.ascent).coerceAtLeast(1f)
         lineHeight = ink * linePitch
         val band = if (bandHeightPx > 0f) minOf(bandHeightPx, height.toFloat()) else height.toFloat()
-        tracks = round(band / lineHeight + TRACK_ROUND_BIAS).toInt().coerceAtLeast(1)
+        tracks = round(band / lineHeight + TRACK_ROUND_BIAS).toInt()
+            .coerceIn(1, if (lowPowerMode) LOW_POWER_MAX_TRACKS else Int.MAX_VALUE)
     }
 
     /** 告知视图“用户选的那块带子有多高”，视图自身高度可以比它多一点用于越界绘制。 */
@@ -599,6 +616,14 @@ internal class DanmakuView(
     private val frame = object : Runnable {
         override fun run() {
             if (!running) return
+            if (lowPowerMode) {
+                val now = System.nanoTime()
+                if (now - lastStepNanos < LOW_POWER_FRAME_NANOS) {
+                    postOnAnimation(this)
+                    return
+                }
+                lastStepNanos = now
+            }
             step()
             postOnAnimation(this)
         }
@@ -684,9 +709,9 @@ internal class DanmakuView(
         }
 
         // Spread bitmap rasterization across frames so a burst of entering comments never blows a 120Hz frame budget.
-        if (bitmapsBuiltThisFrame < MAX_BITMAPS_PER_FRAME) {
+        if (bitmapsBuiltThisFrame < maxBitmapsPerFrame()) {
             for (i in 0 until active.size) {
-                if (bitmapsBuiltThisFrame >= MAX_BITMAPS_PER_FRAME) break
+                if (bitmapsBuiltThisFrame >= maxBitmapsPerFrame()) break
                 val item = active[i]
                 if (item.bitmap == null && !item.bitmapAttempted) {
                     buildItemBitmapWithinBudget(item)
@@ -705,6 +730,7 @@ internal class DanmakuView(
 
     private fun emit(comment: Danmaku, position: Double) {
         if (pxPerMs <= 0f) return
+        if (lowPowerMode && active.size >= LOW_POWER_MAX_ACTIVE) return
         if (blocked(comment.text)) return
         val text = DanmakuEmoji.display(comment.text)
         val (runs, textWidth) = buildRuns(comment.text)
@@ -871,7 +897,12 @@ internal class DanmakuView(
         }
     }
 
+    private fun maxBitmapsPerFrame() = if (lowPowerMode) 1 else MAX_BITMAPS_PER_FRAME
+
     companion object {
+        private const val LOW_POWER_FRAME_NANOS = 33_000_000L
+        private const val LOW_POWER_MAX_ACTIVE = 28
+        private const val LOW_POWER_MAX_TRACKS = 10
         private const val EMOJI_ICON_SCALE = 1.15f
         private const val EMOJI_ICON_PAD = 0.06f
         private const val BASE_FONT_DP = 18f

@@ -37,6 +37,8 @@ internal fun DanmakuOverlay(
     settings: DanmakuSettings,
     /** 用户设定的弹幕带高度（px）；视图本身会多留半行高度用于越界绘制。 */
     bandHeightPx: Float = 0f,
+    /** TV/car: cap danmaku frame rate/count for weak big-screen GPUs. */
+    lowPowerMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -72,6 +74,7 @@ internal fun DanmakuOverlay(
     AndroidView(
         factory = { context ->
             DanmakuView(context).also {
+                it.lowPowerMode = lowPowerMode
                 it.setBandHeight(bandHeightPx)
                 boundPrefs[0] = renderPrefs
                 it.applyPrefs(renderPrefs.opacity, renderPrefs.font, renderPrefs.speed,
@@ -82,6 +85,7 @@ internal fun DanmakuOverlay(
             }
         },
         update = { view ->
+            view.lowPowerMode = lowPowerMode
             view.setBandHeight(bandHeightPx)
             if (boundPrefs[0] != renderPrefs) {
                 boundPrefs[0] = renderPrefs

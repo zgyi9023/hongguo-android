@@ -1161,6 +1161,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             DanmakuOverlay(
                 detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
                 bandHeightPx = with(LocalDensity.current) { band.toPx() },
+                lowPowerMode = true,
                 modifier = if (carMode) {
                     Modifier.align(Alignment.TopCenter).width(maxHeight * 0.5625f).height(band)
                 } else Modifier.fillMaxWidth().height(band),

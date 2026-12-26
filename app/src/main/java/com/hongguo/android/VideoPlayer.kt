@@ -665,9 +665,14 @@ internal fun rememberVideoPlayback(
             try {
                 val quality = model.state.value.playbackQuality
                 val transferred = video?.let { model.immersivePlayback.takeForPlayer(it, quality) }
+                // Generous buffer waterline: the server ladder tops out around
+                // 0.6 Mbps, so 60 s ahead costs only a few MB, while the old
+                // 20 s cap / 1 s rebuffer threshold made TV playback on a
+                // jittery Wi-Fi link resume too early and buffer again and
+                // again. Resume now waits for 3 s buffered.
                 val active = transferred?.player ?: createVideoPlayer(context, DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(5_000, 20_000, 500, 1_000)
-                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setBufferDurationsMs(15_000, 60_000, 1_000, 3_000)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true).build())
                 created = active
                 active.volume = if (defaultMuted) 0f else 1f
