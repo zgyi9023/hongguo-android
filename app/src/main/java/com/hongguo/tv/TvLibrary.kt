@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -593,6 +594,25 @@ private fun TvPlaybackSettings(
             value = if (updateState.automaticChecksEnabled) "开" else "关",
             activeValue = updateState.automaticChecksEnabled,
             onClick = { updateModel.setAutomaticChecksEnabled(!updateState.automaticChecksEnabled) },
+        )
+        val homeContext = LocalContext.current
+        val carMode = LocalCarMode.current
+        var tvHomeMode by remember { mutableStateOf(TvMode.readTvHomeMode(homeContext)) }
+        var carHomeMode by remember { mutableStateOf(TvMode.readCarHomeMode(homeContext)) }
+        TvSettingRow(
+            title = if (carMode) "车机首页" else "电视首页",
+            value = (if (carMode) carHomeMode else tvHomeMode).label,
+            activeValue = (if (carMode) carHomeMode else tvHomeMode) == CarHomeMode.FEED,
+            onClick = {
+                if (carMode) {
+                    carHomeMode = if (carHomeMode == CarHomeMode.FEED) CarHomeMode.POSTER else CarHomeMode.FEED
+                    TvMode.writeCarHomeMode(homeContext, carHomeMode)
+                } else {
+                    tvHomeMode = if (tvHomeMode == CarHomeMode.FEED) CarHomeMode.POSTER else CarHomeMode.FEED
+                    TvMode.writeTvHomeMode(homeContext, tvHomeMode)
+                }
+            },
+            modifier = Modifier.testTag("bigscreen_home_mode"),
         )
         TvSettingRow(
             title = "切换为手机界面",

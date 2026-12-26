@@ -37,7 +37,18 @@ internal fun TvBrowse(
     focusRail: (() -> Unit)? = null,
 ) {
     when (state.tab) {
-        AppTab.HOME -> TvHome(state, model, entryFocus, focusRail)
+        AppTab.HOME -> {
+            val carMode = LocalCarMode.current
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val homeMode = remember(state.tab, carMode) {
+                if (carMode) TvMode.readCarHomeMode(context) else TvMode.readTvHomeMode(context)
+            }
+            if (homeMode == CarHomeMode.FEED) {
+                BigScreenFeedHome(state, model, entryFocus)
+            } else {
+                TvHome(state, model, entryFocus, focusRail)
+            }
+        }
         AppTab.CATEGORY -> Discover(state, model, entryFocus, focusRail)
         AppTab.RANK -> Ranking(state, model, entryFocus, focusRail)
         AppTab.SEARCH -> TvSearchWorkspace(state, model, entryFocus, focusRail)

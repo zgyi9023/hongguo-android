@@ -2251,6 +2251,49 @@ private fun DisplayModeSetting() {
             fontSize = 12.sp,
             lineHeight = 19.sp,
         )
+        var tvHomeMode by remember { mutableStateOf(TvMode.readTvHomeMode(context)) }
+        var carHomeMode by remember { mutableStateOf(TvMode.readCarHomeMode(context)) }
+        listOf(
+            Triple("电视首页", tvHomeMode) { option: com.hongguo.tv.CarHomeMode ->
+                tvHomeMode = option; TvMode.writeTvHomeMode(context, option)
+            },
+            Triple("车机首页", carHomeMode) { option: com.hongguo.tv.CarHomeMode ->
+                carHomeMode = option; TvMode.writeCarHomeMode(context, option)
+            },
+        ).forEach { (title, selectedMode, onSelect) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                com.hongguo.tv.CarHomeMode.entries.forEach { option ->
+                    val selected = selectedMode == option
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) CardSurface else Cream)
+                            .selectable(selected = selected, role = Role.RadioButton) { onSelect(option) }
+                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                            .testTag("settings_${title}_${option.key}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = option.label,
+                            color = if (selected) AccentInk else Muted,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = "电视与车机打开默认进入轮播选片（上下切剧）；也可改回海报首页。",
+            color = Muted,
+            fontSize = 12.sp,
+            lineHeight = 19.sp,
+        )
     }
 }
 

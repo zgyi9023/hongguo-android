@@ -387,7 +387,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel, 
             val hintText = when {
                 carMode -> "触控操作 · 请停车观看，行车中请勿观看视频"
                 railFocused -> "↑/↓ 切换栏目 · →/OK 进入内容 · 返回 退出"
-                tab == AppTab.HOME -> "←/→ 横向选片并自动试看 · OK 立即播放 · ↑ 舞台操作 · 返回 侧栏"
+                tab == AppTab.HOME -> "↑/↓ 轮播切剧 · OK 立即播放 · → 操作栏 · 菜单键选集 · 返回 侧栏"
                 tab == AppTab.SEARCH -> "方向键 键盘选字/浏览 · OK 确认 · 最左 ← 或返回 侧栏"
                 isSubPage -> "方向键 浏览 · OK 确认 · 返回 上一级"
                 else -> "方向键 浏览 · OK 确认 · 最左 ← 或返回 侧栏"
