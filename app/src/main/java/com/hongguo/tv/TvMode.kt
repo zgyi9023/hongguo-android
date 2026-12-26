@@ -57,6 +57,16 @@ internal data class DeviceCapabilities(
             )
 }
 
+/** Car home layout: vertical swipe feed (default) or the poster-rail home. Keys persisted; never rename. */
+enum class CarHomeMode(val key: String, val label: String) {
+    FEED("feed", "轮播"),
+    POSTER("poster", "海报");
+
+    companion object {
+        fun fromKey(key: String?): CarHomeMode = entries.firstOrNull { it.key == key } ?: FEED
+    }
+}
+
 internal enum class ActivityRoute { PHONE, TV, CAR }
 
 internal fun resolveRouteForPhoneEntry(mode: DisplayMode, capabilities: DeviceCapabilities): ActivityRoute =
@@ -91,6 +101,27 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
 internal object TvMode {
     private const val PREF_KEY = "display_mode"
     private const val CAR_SAFETY_ACK_KEY = "car_safety_acknowledged"
+    private const val CAR_HOME_MODE_KEY = "car_home_mode"
+    private const val TV_HOME_MODE_KEY = "tv_home_mode"
+
+    fun readCarHomeMode(context: Context): CarHomeMode = readHomeMode(context, CAR_HOME_MODE_KEY)
+
+    fun writeCarHomeMode(context: Context, mode: CarHomeMode) = writeHomeMode(context, CAR_HOME_MODE_KEY, mode)
+
+    fun readTvHomeMode(context: Context): CarHomeMode = readHomeMode(context, TV_HOME_MODE_KEY)
+
+    fun writeTvHomeMode(context: Context, mode: CarHomeMode) = writeHomeMode(context, TV_HOME_MODE_KEY, mode)
+
+    private fun readHomeMode(context: Context, key: String): CarHomeMode =
+        CarHomeMode.fromKey(
+            context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)
+                .getString(key, null),
+        )
+
+    private fun writeHomeMode(context: Context, key: String, mode: CarHomeMode) {
+        context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)
+            .edit { putString(key, mode.key) }
+    }
     private const val FEATURE_PC = "android.hardware.type.pc"
     private const val FEATURE_AUTOMOTIVE = "android.hardware.type.automotive"
 

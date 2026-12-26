@@ -58,27 +58,38 @@ private val homeChannels = listOf(
     HomeFeed.COMIC to "漫剧",
 )
 
-private class TvPreview {
+internal class TvPreview(startMuted: Boolean = true) {
     var player by mutableStateOf<ExoPlayer?>(null)
     var detail by mutableStateOf<DramaDetail?>(null)
     var rendered by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var ended by mutableStateOf(false)
-    var muted by mutableStateOf(true)
+    var muted by mutableStateOf(startMuted)
+    var paused by mutableStateOf(false)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): TvPreview {
+internal fun tvPreview(
+    card: DramaCard?,
+    model: HongguoViewModel,
+    retry: Int,
+    startMuted: Boolean = true,
+    debounceMs: Long = 450,
+): TvPreview {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val active = card != null && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    val preview = remember(card?.id, active, retry) { TvPreview() }
+    val preview = remember(card?.id, active, retry) { TvPreview(startMuted) }
+    LaunchedEffect(preview.paused, preview.player) {
+        val player = preview.player ?: return@LaunchedEffect
+        if (preview.paused) player.pause() else if (!preview.ended) player.play()
+    }
     LaunchedEffect(preview) {
         if (card == null || !active) return@LaunchedEffect
         // Debounce slightly longer so fast D-pad browsing along the poster rail stays buttery smooth.
-        delay(450)
+        delay(debounceMs)
         var video: PreparedVideo? = null
         var pinnedPath: String? = null
         var source: VideoSourceHandle? = null
@@ -99,7 +110,7 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
             player = created
             watchTime = WatchTimeBinding(model.watchTimeTracker, created, lifecycle, Lifecycle.State.RESUMED)
             val failure = CompletableDeferred<Unit>()
-            created.volume = 0f
+            created.volume = if (preview.muted) 0f else 1f
             created.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() { preview.rendered = true }
                 override fun onPlaybackStateChanged(state: Int) {
@@ -111,7 +122,7 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
             preview.detail = detail
             preview.player = created
             created.prepare()
-            created.play()
+            if (!preview.paused) created.play()
             failure.await()
             preview.failed = true
         } catch (cancelled: CancellationException) {
