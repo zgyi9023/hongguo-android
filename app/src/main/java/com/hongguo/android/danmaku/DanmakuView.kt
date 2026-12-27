@@ -130,6 +130,15 @@ internal class DanmakuView(
             invalidate()
         }
     private var lastStepNanos = 0L
+    /** While the user drags the seek bar, freeze danmaku rendering entirely: the decoder is
+     *  about to flush for the release seek and needs every bit of GPU/compositor headroom,
+     *  especially at 1.5x with danmaku on (the reported freeze shape). */
+    var renderPaused: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) lastFrameNanos = 0L
+        }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -616,6 +625,10 @@ internal class DanmakuView(
     private val frame = object : Runnable {
         override fun run() {
             if (!running) return
+            if (renderPaused) {
+                postOnAnimation(this)
+                return
+            }
             if (lowPowerMode) {
                 val now = System.nanoTime()
                 if (now - lastStepNanos < LOW_POWER_FRAME_NANOS) {

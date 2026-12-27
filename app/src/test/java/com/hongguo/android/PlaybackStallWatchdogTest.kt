@@ -48,15 +48,15 @@ class PlaybackStallWatchdogTest {
     @Test fun frozenPositionWithGrowingBufferEscalatesOncePerStage() {
         val watchdog = PlaybackStallWatchdog()
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 0, bufferedMs = 20_000))
-        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 4_000, bufferedMs = 26_000))
+        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 2_000, bufferedMs = 26_000))
         assertEquals(
             PlaybackStallWatchdog.Action.SEEK_REFRESH,
-            sample(watchdog, 5_100, bufferedMs = 30_000),
+            sample(watchdog, 2_600, bufferedMs = 30_000),
         )
-        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 9_000, bufferedMs = 40_000))
+        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 4_500, bufferedMs = 40_000))
         assertEquals(
             PlaybackStallWatchdog.Action.REBUILD,
-            sample(watchdog, 10_200, bufferedMs = 50_000),
+            sample(watchdog, 5_200, bufferedMs = 50_000),
         )
         // No further recovery for the same request: never loop.
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 20_000, bufferedMs = 80_000))
@@ -68,7 +68,7 @@ class PlaybackStallWatchdogTest {
         // Buffered stays close to the playhead and grows slowly: genuine weak network.
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 0, bufferedMs = 11_000))
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 6_000, bufferedMs = 12_500))
-        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 12_000, bufferedMs = 13_500))
+        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 12_000, bufferedMs = 12_800))
     }
 
     @Test fun pausedOrPlayingOrHeldNeverTriggers() {
@@ -95,22 +95,22 @@ class PlaybackStallWatchdogTest {
     @Test fun advancingPositionResetsStallClock() {
         val watchdog = PlaybackStallWatchdog()
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 0))
+        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 2_000, positionMs = 14_000))
         assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 4_000, positionMs = 14_000))
-        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 8_000, positionMs = 14_000))
         assertEquals(
             PlaybackStallWatchdog.Action.SEEK_REFRESH,
-            sample(watchdog, 9_100, positionMs = 14_000, bufferedMs = 40_000),
+            sample(watchdog, 4_600, positionMs = 14_000, bufferedMs = 40_000),
         )
     }
 
     @Test fun newRequestResetsRecoveryStages() {
         val watchdog = PlaybackStallWatchdog()
         sample(watchdog, 0)
-        assertEquals(PlaybackStallWatchdog.Action.SEEK_REFRESH, sample(watchdog, 5_100))
-        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 6_000, requestId = 2))
+        assertEquals(PlaybackStallWatchdog.Action.SEEK_REFRESH, sample(watchdog, 2_600))
+        assertEquals(PlaybackStallWatchdog.Action.NONE, sample(watchdog, 3_000, requestId = 2))
         assertEquals(
             PlaybackStallWatchdog.Action.SEEK_REFRESH,
-            sample(watchdog, 11_100, requestId = 2),
+            sample(watchdog, 5_600, requestId = 2),
         )
     }
 }

@@ -43,6 +43,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -98,6 +99,11 @@ internal fun createVideoPlayer(
         .build()
     return ExoPlayer.Builder(app, renderers)
         .setLoadControl(loadControl)
+        // Land user seeks on the sync frame up to 2.5s before the target instead of decoding
+        // forward from a distant keyframe to the exact frame: sparse HEVC keyframes made
+        // frequent drag-seeks sit buffering. Starting a couple of seconds early is the
+        // standard fast-seek tradeoff and also speeds resume and stall-refresh seeks.
+        .setSeekParameters(SeekParameters(2_500_000L, 0L))
         .setAudioAttributes(audioAttributes, true)
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -219,10 +225,10 @@ internal class PlaybackStallWatchdog {
 
     private companion object {
         const val SCRUB_LEAK_GRACE_MS = 700L
-        const val STALL_TIMEOUT_MS = 5_000L
+        const val STALL_TIMEOUT_MS = 2_500L
         const val POSITION_TOLERANCE_MS = 250L
-        const val MIN_BUFFERED_AHEAD_MS = 6_000L
-        const val MIN_BUFFERED_GROWTH_MS = 4_000L
+        const val MIN_BUFFERED_AHEAD_MS = 3_000L
+        const val MIN_BUFFERED_GROWTH_MS = 2_000L
     }
 }
 
