@@ -77,20 +77,28 @@ internal fun createVideoPlayer(
     audioTrackProvider: DefaultAudioSink.AudioTrackProvider = DefaultAudioSink.AudioTrackProvider.DEFAULT,
 ): ExoPlayer {
     val app = context.applicationContext
+    BackgroundDucking.initialize(app)
     // Keep Media3's PCM conversion and Sonic speed control. Each sink owns its gain history,
-    // including when the same player moves from a preview to the episode screen.
+    // including when the same player moves from a preview to the episode screen. Background
+    // ducking runs before loudness so dialogue lift/limiting sees the ducked mix; its STFT
+    // delay is reported to the sink wrapper for lip-sync compensation.
+    val duckingRef = java.util.concurrent.atomic.AtomicReference<BackgroundDuckingProcessor>()
     val renderers = object : DefaultRenderersFactory(app) {
         override fun buildAudioSink(
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean,
-        ): AudioSink = episodeAudioSink(
-            DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(PlaybackLoudnessProcessor())),
-            audioTrackProvider,
-        )
+        ): AudioSink {
+            val ducking = BackgroundDuckingProcessor().also { duckingRef.set(it) }
+            return episodeAudioSink(
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(ducking, PlaybackLoudnessProcessor())),
+                audioTrackProvider,
+                latencyUsProvider = { duckingRef.get()?.latencyUs ?: 0L },
+            )
+        }
     }.setEnableDecoderFallback(true)
     val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)

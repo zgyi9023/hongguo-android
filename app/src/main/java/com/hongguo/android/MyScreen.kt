@@ -1034,6 +1034,79 @@ private fun SpeedStylePreview(style: PlaybackSpeedStyle) {
     }
 }
 
+/**
+ * 背景音压低: five-way choice applied live to the playing episode. The AI tier has no
+ * on-device model yet (runtime size breaks the under-4 MB package), so selecting it — or
+ * auto on a high-performance phone — runs the strong DSP tier and says so here.
+ */
+@Composable
+private fun BackgroundDuckingSetting(
+    selected: BackgroundDuckingMode,
+    onSelect: (BackgroundDuckingMode) -> Unit,
+) {
+    val resolution by BackgroundDucking.resolution.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("背景音压低", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "压低配乐与环境声、突出对白。自动：电视/车机/低性能设备用弱档，高性能手机用强档；播放页「更多」里也可快速切换。",
+                color = Muted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+            )
+            if (resolution.aiDegraded) {
+                Text(
+                    text = "AI增强模型尚未就绪，当前已降级为强档（DSP）运行。",
+                    color = AccentInk,
+                    fontSize = 12.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.testTag("settings_ducking_ai_degraded"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BackgroundDuckingMode.entries.forEach { option ->
+                val isSelected = selected == option
+                val chipShape = RoundedCornerShape(12.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .clip(chipShape)
+                        .background(if (isSelected) SoftOrange else Canvas)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) Orange else Color.Transparent,
+                            shape = chipShape,
+                        )
+                        .selectable(selected = isSelected, role = Role.RadioButton) {
+                            onSelect(option)
+                        }
+                        .testTag("settings_ducking_${option.key}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = option.label,
+                        color = if (isSelected) AccentInk else Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
     val cardShape = RoundedCornerShape(22.dp)
@@ -1212,6 +1285,15 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     }
                 }
             }
+        }
+        Surface(
+            shape = cardShape,
+            color = CardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, cardShape),
+        ) {
+            BackgroundDuckingSetting(state.backgroundDucking, model::setBackgroundDucking)
         }
         Surface(
             shape = cardShape,

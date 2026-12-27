@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.hongguo.android
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.util.UnstableApi
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.log10
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class BackgroundDuckingProcessorTest {
+    private var tier = BackgroundDuckingTier.OFF
+
+    private fun processor(rate: Int = 48_000, channels: Int = 2) =
+        BackgroundDuckingProcessor { tier }.apply {
+            val format = AudioFormat(rate, channels, C.ENCODING_PCM_16BIT)
+            assertEquals(format, configure(format))
+            flush()
+            assertTrue(isActive)
+        }
+
+    /** Feeds interleaved samples in [chunkFrames] pieces and collects every output sample. */
+    private fun BackgroundDuckingProcessor.process(
+        samples: ShortArray,
+        channels: Int = 2,
+        chunkFrames: Int = Int.MAX_VALUE,
+    ): ShortArray {
+        val collected = ArrayList<Short>(samples.size + 4096)
+        var frame = 0
+        val totalFrames = samples.size / channels
+        while (frame < totalFrames) {
+            val count = minOf(chunkFrames, totalFrames - frame)
+            val input = ByteBuffer.allocateDirect(count * channels * 2)
+                .order(ByteOrder.nativeOrder())
+            input.asShortBuffer().put(samples, frame * channels, count * channels)
+            queueInput(input)
+            assertFalse(input.hasRemaining())
+            val result = output.asShortBuffer()
+            while (result.hasRemaining()) collected.add(result.get())
+            frame += count
+        }
+        return ShortArray(collected.size) { collected[it] }
+    }
+
+    private fun BackgroundDuckingProcessor.drain(): ShortArray {
+        queueEndOfStream()
+        val result = output.asShortBuffer()
+        val collected = ShortArray(result.remaining())
+        result.get(collected)
+        assertTrue(isEnded)
+        return collected
+    }
+
+    /** Stereo music bed: wide pad chords, centre bass, alternating wide arpeggio. */
+    private fun musicBed(rate: Int = 48_000, seconds: Int = 6): ShortArray {
+        val frames = rate * seconds
+        val samples = ShortArray(frames * 2)
+        for (i in 0 until frames) {
+            val t = i.toDouble() / rate
+            var left = 0.16 * sin(2 * PI * 55 * t) + 0.10 * sin(2 * PI * 110 * t)
+            var right = left
+            for ((index, freq) in listOf(220.0, 261.6, 329.6, 392.0).withIndex()) {
+                left += 0.10 * sin(2 * PI * freq * t + index)
+                right += 0.10 * sin(2 * PI * freq * 1.003 * t - index)
+            }
+            if (sin(2 * PI * 2 * t) > 0) left += 0.06 * sin(2 * PI * 880 * t)
+            else right += 0.06 * sin(2 * PI * 1174 * t)
+            samples[2 * i] = (left * 20_000).roundToInt().toShort()
+            samples[2 * i + 1] = (right * 20_000).roundToInt().toShort()
+        }
+        return samples
+    }
+
+    private fun rmsDb(samples: ShortArray, fromFrame: Int): Double {
+        var sum = 0.0
+        var count = 0
+        for (i in fromFrame * 2 until samples.size) {
+            sum += samples[i].toDouble() * samples[i]
+            count++
+        }
+        return 10 * log10(sum / count)
+    }
+
+    @Test fun offIsExactCopyWithZeroLatency() {
+        tier = BackgroundDuckingTier.OFF
+        val input = musicBed(seconds = 2)
+        val p = processor()
+        assertArrayEquals(input, p.process(input, chunkFrames = 1000))
+        assertEquals(0L, p.latencyUs)
+        assertEquals(0, p.drain().size)
+    }
+
+    @Test fun weakAndStrongSuppressMusicBed() {
+        val input = musicBed()
+        val inputDb = rmsDb(input, 48_000 * 2)
+        val suppression = mutableMapOf<BackgroundDuckingTier, Double>()
+        for (candidate in listOf(BackgroundDuckingTier.WEAK, BackgroundDuckingTier.STRONG)) {
+            tier = candidate
+            val p = processor()
+            val output = p.process(input) + p.drain()
+            // Stream is input plus the 768-frame EOS tail drain (1536 interleaved samples);
+            // the sink position offset keeps the media timeline aligned.
+            assertEquals(input.size + 1536, output.size)
+            assertEquals(16_000L, p.latencyUs)
+            suppression[candidate] = inputDb - rmsDb(output, 48_000 * 2)
+        }
+        // Prototype (same algorithm, synthetic bed): weak ~6.6 dB, strong ~8.4 dB.
+        assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]}",
+            suppression.getValue(BackgroundDuckingTier.WEAK) > 4.0)
+        assertTrue("strong ${suppression[BackgroundDuckingTier.STRONG]}",
+            suppression.getValue(BackgroundDuckingTier.STRONG) > 6.0)
+        assertTrue(suppression.getValue(BackgroundDuckingTier.STRONG) >
+            suppression.getValue(BackgroundDuckingTier.WEAK))
+    }
+
+    @Test fun centreDialogueSurvivesOverMusicBed() {
+        val rate = 48_000
+        val bed = musicBed()
+        val dialogue = DoubleArray(rate * 6)
+        val random = kotlin.random.Random(3)
+        var pos = 0
+        while (pos < dialogue.size) {
+            if (random.nextFloat() < 0.75f) {
+                val length = (rate * random.nextDouble(0.09, 0.22)).toInt()
+                val f0 = random.nextDouble(95.0, 210.0)
+                val formant = random.nextDouble(500.0, 1800.0)
+                for (n in 0 until length) {
+                    if (pos + n >= dialogue.size) break
+                    var value = 0.0
+                    for (harmonic in 1..23) {
+                        val freq = harmonic * f0
+                        val amp = kotlin.math.exp(-((freq - formant) * (freq - formant)) /
+                            (2 * 450.0 * 450.0)) * 0.5 + 0.25 / harmonic
+                        value += amp * sin(2 * PI * freq * n / rate + harmonic)
+                    }
+                    val envelope = sin(PI * n / length)
+                    dialogue[pos + n] = value * sqrt(envelope) * 0.16 * 20_000
+                }
+                pos += length + (rate * random.nextDouble(0.03, 0.12)).toInt()
+            } else {
+                pos += (rate * random.nextDouble(0.3, 0.7)).toInt()
+            }
+        }
+        val mixed = ShortArray(bed.size) { index ->
+            (bed[index] + dialogue[index / 2]).roundToInt().coerceIn(-32_768, 32_767).toShort()
+        }
+        for (candidate in listOf(BackgroundDuckingTier.WEAK, BackgroundDuckingTier.STRONG)) {
+            tier = candidate
+            val output = processor().let { it.process(mixed) + it.drain() }
+            // Project the output mid channel onto the known dialogue after adaptation,
+            // accounting for the 768-frame delay.
+            var dot = 0.0
+            var energy = 0.0
+            for (frame in rate * 2 until rate * 6 - 768) {
+                val mid = (output[2 * (frame + 768)] + output[2 * (frame + 768) + 1]) / 2.0
+                if (kotlin.math.abs(dialogue[frame]) > 400) {
+                    dot += mid * dialogue[frame]
+                    energy += dialogue[frame] * dialogue[frame]
+                }
+            }
+            val gainDb = 20 * log10(dot / energy)
+            assertTrue("$candidate dialogue gain $gainDb dB", gainDb in -2.0..2.0)
+        }
+    }
+
+    @Test fun splittingBuffersDoesNotChangeSamples() {
+        tier = BackgroundDuckingTier.STRONG
+        val input = musicBed(seconds = 3)
+        val expected = processor().let { it.process(input) + it.drain() }
+        val split = processor().let { it.process(input, chunkFrames = 379) + it.drain() }
+        assertArrayEquals(expected, split)
+    }
+
+    @Test fun togglingOffMidPlaybackReturnsToBypass() {
+        tier = BackgroundDuckingTier.STRONG
+        val p = processor()
+        val input = musicBed(seconds = 2)
+        p.process(input.copyOfRange(0, 48_000), chunkFrames = 4096)
+        assertEquals(16_000L, p.latencyUs)
+        tier = BackgroundDuckingTier.OFF
+        // Parameter ramp + crossfade finish well within two seconds of audio.
+        val tail = p.process(input, chunkFrames = 4096)
+        assertEquals(0L, p.latencyUs)
+        // Once bypassed, output is the exact input again.
+        assertArrayEquals(input, p.process(input, chunkFrames = 4096))
+        assertTrue(tail.isNotEmpty())
+    }
+
+    @Test fun togglingOnMidPlaybackEngagesWithoutDroppingAudio() {
+        tier = BackgroundDuckingTier.OFF
+        val p = processor()
+        val input = musicBed(seconds = 2)
+        assertArrayEquals(input.copyOfRange(0, 48_000),
+            p.process(input.copyOfRange(0, 48_000), chunkFrames = 4096))
+        tier = BackgroundDuckingTier.WEAK
+        val output = p.process(input, chunkFrames = 4096) + p.drain()
+        assertEquals(16_000L, p.latencyUs)
+        // Only the 768-frame EOS tail is extra; no audio is dropped on toggle.
+        assertEquals(input.size + 1536, output.size)
+    }
+
+    @Test fun monoPassesThroughAndOtherFormatsAreBypassed() {
+        tier = BackgroundDuckingTier.STRONG
+        val mono = ShortArray(48_000) { (8_000 * sin(2 * PI * 440 * it / 48_000)).roundToInt().toShort() }
+        val p = processor(channels = 1)
+        assertArrayEquals(mono, p.process(mono, channels = 1, chunkFrames = 1000))
+        assertEquals(0L, p.latencyUs)
+        for (format in listOf(
+            AudioFormat(48_000, 6, C.ENCODING_PCM_16BIT),
+            AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT),
+            AudioFormat(48_000, 2, C.ENCODING_AC3),
+        )) {
+            assertEquals(AudioFormat.NOT_SET, p.configure(format))
+            p.flush()
+            assertFalse(p.isActive)
+        }
+    }
+
+    @Test fun autoResolutionFollowsDeviceClassAndAiDegradesHonestly() {
+        fun resolve(mode: BackgroundDuckingMode, big: Boolean, high: Boolean, ai: Boolean = false) =
+            resolveBackgroundDucking(mode, big, high, ai)
+        assertEquals(BackgroundDuckingTier.OFF,
+            resolve(BackgroundDuckingMode.OFF, big = false, high = true).tier)
+        // TV / car / low-performance auto -> weak DSP.
+        assertEquals(BackgroundDuckingTier.WEAK,
+            resolve(BackgroundDuckingMode.AUTO, big = true, high = true).tier)
+        assertEquals(BackgroundDuckingTier.WEAK,
+            resolve(BackgroundDuckingMode.AUTO, big = false, high = false).tier)
+        // High-performance phone auto -> AI when available, strong DSP (degraded) until then.
+        assertEquals(BackgroundDuckingTier.AI,
+            resolve(BackgroundDuckingMode.AUTO, big = false, high = true, ai = true).tier)
+        val degraded = resolve(BackgroundDuckingMode.AUTO, big = false, high = true)
+        assertEquals(BackgroundDuckingTier.STRONG, degraded.tier)
+        assertTrue(degraded.aiDegraded)
+        val explicitAi = resolve(BackgroundDuckingMode.AI, big = true, high = false)
+        assertEquals(BackgroundDuckingTier.STRONG, explicitAi.tier)
+        assertTrue(explicitAi.aiDegraded)
+        // Explicit tiers are honoured on every form factor.
+        assertEquals(BackgroundDuckingTier.STRONG,
+            resolve(BackgroundDuckingMode.STRONG, big = true, high = false).tier)
+        assertEquals(BackgroundDuckingTier.WEAK,
+            resolve(BackgroundDuckingMode.WEAK, big = false, high = true).tier)
+        assertEquals(BackgroundDuckingMode.AUTO, BackgroundDuckingMode.fromKey(null))
+        assertEquals(BackgroundDuckingMode.AUTO, BackgroundDuckingMode.fromKey("bogus"))
+    }
+}

@@ -573,6 +573,23 @@ private fun TvPlaybackSettings(
             value = speedLabel(state.playbackSpeed),
             onClick = { showSpeed = true },
         )
+        val duckingResolution by com.hongguo.android.BackgroundDucking.resolution
+            .collectAsStateWithLifecycle()
+        TvSettingRow(
+            title = "背景音压低",
+            value = state.backgroundDucking.label,
+            subtitle = if (duckingResolution.aiDegraded) {
+                "AI增强模型尚未就绪，已降级为强档（DSP）；按确认键切换档位"
+            } else {
+                "压低配乐突出对白；自动为弱档，按确认键切换档位"
+            },
+            activeValue = state.backgroundDucking != com.hongguo.android.BackgroundDuckingMode.OFF,
+            onClick = {
+                val modes = com.hongguo.android.BackgroundDuckingMode.entries
+                model.setBackgroundDucking(modes[(modes.indexOf(state.backgroundDucking) + 1) % modes.size])
+            },
+            modifier = Modifier.testTag("tv_settings_ducking"),
+        )
         TvSettingRow(
             title = "竖屏播放背景氛围",
             value = if (state.portraitVideoBackdrop) "氛围柔光" else "纯黑留白",

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -1453,6 +1454,14 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                             compact = true,
                         )
                         TvButton(
+                            label = "背景音·" + state.backgroundDucking.label,
+                            onClick = { openPanel("背景音") },
+                            modifier = focusedAction("背景音"),
+                            selected = state.backgroundDucking != com.hongguo.android.BackgroundDuckingMode.OFF,
+                            icon = AppIcons.VolumeDown,
+                            compact = true,
+                        )
+                        TvButton(
                             label = "弹幕",
                             onClick = { openPanel("弹幕") },
                             modifier = focusedAction("弹幕"),
@@ -1515,6 +1524,32 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         "倍速" -> TvSpeedDialog(state.playbackSpeed, model::setPlaybackSpeed) { panel = "" }
         "弹幕" -> TvSideSheet("弹幕设置", { panel = "" }, subtitle = if (carMode) "点按即时调整，无需退出播放" else "方向键即时调整，无需退出播放") {
             TvDanmakuSettingsPanel(state.danmaku, model::setDanmaku)
+        }
+        "背景音" -> TvSideSheet("背景音压低", { panel = "" }, subtitle = "压低配乐突出对白，切换立即生效") {
+            val duckingResolution by com.hongguo.android.BackgroundDucking.resolution
+                .collectAsStateWithLifecycle()
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (duckingResolution.aiDegraded) {
+                    Text(
+                        "AI增强模型尚未就绪，当前已降级为强档（DSP）运行。",
+                        color = TvPalette.Peach,
+                        fontSize = 13.sp,
+                    )
+                }
+                com.hongguo.android.BackgroundDuckingMode.entries.forEach { option ->
+                    val current = state.backgroundDucking == option
+                    TvSettingRow(
+                        title = option.label,
+                        value = if (current) "当前" else "切换",
+                        activeValue = current,
+                        onClick = { model.setBackgroundDucking(option) },
+                        modifier = Modifier.testTag("tv_player_ducking_${option.key}"),
+                    )
+                }
+            }
         }
     }
 }

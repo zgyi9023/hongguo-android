@@ -797,3 +797,11 @@ StandaloneFlowTest：
 ```
 
 联网 UI 测试会使用真实内容并下载视频，需要可访问上游的网络。测试覆盖安装时，应先安装旧版，再用 adb install -r 安装新版；不要先卸载旧版。
+
+## hongsanfang.15 背景音压低双方案（2026-12-27）
+
+- 分叉合并：本地与远端 `hongsanfang` 各领先 6 提交（.9–.14 同名提交），逐提交 patch-id 与整树 diff 核对完全一致，merge commit `4712cb7` 零冲突合并，合并后单测全过，无覆盖丢失。
+- DSP 档：`BackgroundDuckingProcessor`（Media3 AudioProcessor，1024 FFT/256 hop，Mid/Side 频谱中心掩膜 + 持续背景谱 Wiener 跟踪 + 频段权重高通 + 对白轻提），位于响度处理器之前。合成原型（宽声场 pad+居中贝斯+琶音音乐床、类语音中心对白）弱档停顿背景压低 6.40dB/纯背景 6.63dB、强档 7.77dB/8.36dB，对白投影增益弱 +0.11dB/强 +0.35dB。JVM 单测同算法断言弱 >4dB、强 >6dB 且强>弱、对白增益 ±2dB 内、关档逐样本直通、切档不丢音频、EOS 尾巴排空、分片缓冲结果一致、单声道直通、非 16bit/多声道旁路。
+- 自动规则：电视/车机/低性能（非 64 位或 <8 核或 <6GiB）自动弱档；高性能手机自动强档（AI 未就绪降级并提示）；显式弱/强各形态照单执行。设置（播放设置）+ 播放菜单（手机「更多→背景音」、电视/车机播放页「背景音」面板）快速切换，SharedPreferences 持久化，默认自动。关闭档 bulk copy 零逐样本开销；STFT 延迟 768 帧（48kHz 下 16ms）由 sink 报告位置减去延迟补偿音画同步。
+- AI 档 spike（DeepFilterNet3，未并入）：权重 MIT/Apache-2.0 双许可，官方 ONNX 三图合计约 8.5MB（enc 1.95MB+erb_dec 3.29MB+df_dec 3.34MB，tar.gz 7.98MB）可按需下载；但 Android 运行时击穿 <4MB 单包——ONNX Runtime 全量 arm64 `.so` 16MB+（新版达 28.6MB），mobile 版单 ABI 约 3.2MB 且单包需 arm64/arm32/x86_64 多 ABI，定制裁剪构建单 arm64 仍约 4MB；裸 ONNX 图不含 STFT/ERB 前端，需自研特征提取+单声道 48kHz 重采样（立体声塌缩），算法延迟约 30–40ms 需补偿，持续推理发热/耗电与电视 MT9662、车机 820A 性能不匹配，音乐类背景抑制效果亦未经真机验证。结论：本版只发 DSP，AI增强档保留入口但诚实降级强档并界面提示；Demucs 权重仅供科研，未使用。
+- 构建：Mac JDK21 + SDK36，`:app:testDebugUnitTest` 956 个测试全过，`:app:assembleRelease -PhongsanfangRelease=true`（R8，同 debug 密钥签名）。真机/电视/车机听感与发热待用户覆盖安装验证；电视 APK 经 Mac adb 推 `/sdcard/Download/hongsanfang-tv.apk` 并校验，TCL 远程安装拦截不绕过，由用户在电视文件管理器确认安装。

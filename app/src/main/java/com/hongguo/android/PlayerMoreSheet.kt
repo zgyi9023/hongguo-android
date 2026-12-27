@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 
 internal enum class PlayerMoreSubview {
@@ -58,6 +59,7 @@ internal enum class PlayerMoreSubview {
     TIMER,
     TIMER_CUSTOM,
     DANMAKU,
+    DUCKING,
 }
 
 private val MoreSheetAccent = Color(0xFFF08058)
@@ -100,6 +102,7 @@ internal fun PlayerMoreContent(
     onSleepTimerCustomClock: (Int, Int) -> Unit,
     onSleepTimerFinishEpisodeChange: (Boolean) -> Unit,
     onChangeDanmaku: (com.hongguo.android.danmaku.DanmakuSettings) -> Unit,
+    onSelectDucking: (BackgroundDuckingMode) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     downloadedCount: Int = 0,
@@ -122,6 +125,7 @@ internal fun PlayerMoreContent(
                 isPortrait = isPortrait,
                 onOpenTimer = { onSubviewChange(PlayerMoreSubview.TIMER) },
                 onOpenDanmaku = { onSubviewChange(PlayerMoreSubview.DANMAKU) },
+                onOpenDucking = { onSubviewChange(PlayerMoreSubview.DUCKING) },
                 onSelectAspectMode = onSelectAspectMode,
                 onSelectQuality = onSelectQuality,
                 onSelectSpeed = onSelectSpeed,
@@ -160,6 +164,12 @@ internal fun PlayerMoreContent(
                 onChange = onChangeDanmaku,
                 onDismiss = onDismiss,
             )
+            PlayerMoreSubview.DUCKING -> MoreDuckingView(
+                selected = state.backgroundDucking,
+                onBack = { onSubviewChange(PlayerMoreSubview.MAIN) },
+                onSelect = onSelectDucking,
+                onDismiss = onDismiss,
+            )
         }
     }
 }
@@ -173,6 +183,7 @@ private fun MoreMainView(
     isPortrait: Boolean,
     onOpenTimer: () -> Unit,
     onOpenDanmaku: () -> Unit,
+    onOpenDucking: () -> Unit,
     onSelectAspectMode: (PlayerAspectMode) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
@@ -260,6 +271,16 @@ private fun MoreMainView(
                 onClick = onOpenDanmaku,
             )
         }
+        val ducking: @Composable RowScope.() -> Unit = {
+            MoreActionTile(
+                icon = AppIcons.VolumeDown,
+                label = "背景音·" + state.backgroundDucking.label,
+                active = state.backgroundDucking != BackgroundDuckingMode.OFF,
+                tag = "player_more_ducking",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenDucking,
+            )
+        }
         val immersive: @Composable RowScope.() -> Unit = {
             MoreActionTile(
                 icon = AppIcons.OpenInFull,
@@ -299,6 +320,9 @@ private fun MoreMainView(
             if (!state.offlinePlayback) MoreQualityCard(state.playbackQuality, onSelectQuality)
             MoreActionRow {
                 playback()
+            }
+            MoreActionRow {
+                ducking()
                 autoNext()
             }
             if (!state.offlinePlayback) MoreActionRow {
@@ -319,6 +343,7 @@ private fun MoreMainView(
             }
             MoreActionRow {
                 danmaku()
+                ducking()
                 immersive()
                 autoNext()
             }
@@ -928,4 +953,78 @@ private fun MoreDanmakuView(
         )
     }
     DanmakuSettingsPanel(settings, onChange, scrollable = false)
+}
+
+@Composable
+private fun MoreDuckingView(
+    selected: BackgroundDuckingMode,
+    onBack: () -> Unit,
+    onSelect: (BackgroundDuckingMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val resolution by BackgroundDucking.resolution.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onBack)
+                .padding(vertical = 4.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
+            Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
+        }
+        Text("背景音压低", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "完成",
+            color = Color.White.copy(alpha = 0.78f),
+            fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 6.dp, vertical = 4.dp),
+        )
+    }
+    Text(
+        text = "压低配乐与环境声、突出对白，切换立即生效。自动按设备性能选择档位。",
+        color = Color.White.copy(alpha = 0.62f),
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+    )
+    if (resolution.aiDegraded) {
+        Text(
+            text = "AI增强模型尚未就绪，当前已降级为强档（DSP）运行。",
+            color = MoreSheetAccent,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.testTag("player_ducking_ai_degraded"),
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BackgroundDuckingMode.entries.forEach { option ->
+            val isSelected = selected == option
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) MoreSheetAccent.copy(alpha = 0.22f) else MoreSheetCardBg)
+                    .border(
+                        1.dp,
+                        if (isSelected) MoreSheetAccent else MoreSheetBorder,
+                        RoundedCornerShape(12.dp),
+                    )
+                    .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) }
+                    .testTag("player_ducking_${option.key}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = option.label,
+                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
 }

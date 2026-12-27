@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 internal fun episodeAudioSink(
     builder: DefaultAudioSink.Builder,
     provider: DefaultAudioSink.AudioTrackProvider,
+    latencyUsProvider: () -> Long = { 0L },
 ): AudioSink {
     var output: AudioTrack? = null
     val sink = builder.setAudioTrackProvider { config, attributes, session, context ->
@@ -51,7 +52,18 @@ internal fun episodeAudioSink(
                     }
                 }
             }
-            return super.getCurrentPositionUs(sourceEnded)
+            val positionUs = super.getCurrentPositionUs(sourceEnded)
+            // Background ducking delays audio inside the processor chain, so the audible
+            // media position trails the AudioTrack clock by that delay. Reporting the
+            // audible position holds video frames back by the same amount and preserves
+            // lip-sync. Zero while ducking is off/bypassed; the processor drains its tail
+            // at end-of-stream so the reported position still reaches the duration.
+            val latencyUs = latencyUsProvider()
+            return if (positionUs == androidx.media3.common.C.TIME_UNSET || latencyUs <= 0) {
+                positionUs
+            } else {
+                maxOf(0L, positionUs - latencyUs)
+            }
         }
 
         override fun play() {

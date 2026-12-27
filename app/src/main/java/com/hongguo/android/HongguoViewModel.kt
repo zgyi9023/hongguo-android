@@ -192,6 +192,8 @@ data class HongguoUiState(
     val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
     val danmaku: DanmakuSettings = DanmakuSettings(),
+    /** 背景音压低 mode; the resolved tier lives in [BackgroundDucking] for the audio chain. */
+    val backgroundDucking: BackgroundDuckingMode = BackgroundDuckingMode.AUTO,
     /** Landscape full-screen swipe gestures (brightness/volume/seek); portrait paging is unaffected. */
     val playerGestures: PlayerGestureSettings = PlayerGestureSettings(),
     val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
@@ -265,6 +267,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             blockedWords = DanmakuPrefs.decodeBlockedWords(preferences.getString("danmaku_blocked_words", null)),
         ).normalized(),
         playerGestures = loadPlayerGestures(),
+        backgroundDucking = BackgroundDuckingMode.fromKey(
+            preferences.getString("background_ducking_mode", null)),
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
@@ -496,6 +500,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     init {
+        BackgroundDucking.initialize(application)
         viewModelScope.launch(Dispatchers.IO) { library.reload() }
         viewModelScope.launch {
             accounts.state.map { it.profile?.id }.distinctUntilChanged().collectLatest { owner ->
@@ -1359,6 +1364,12 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         clearRecommendationPreloads(includeSelected = true)
         preferences.edit { putString("playback_quality", quality) }
         mutableState.update { it.copy(playbackQuality = quality) }
+    }
+
+    /** 背景音压低; settings, the player menu and TV/car all land here and apply live. */
+    fun setBackgroundDucking(mode: BackgroundDuckingMode) {
+        BackgroundDucking.setMode(getApplication(), mode)
+        mutableState.update { it.copy(backgroundDucking = mode) }
     }
 
     /** 弹幕开关; the panel's own switch and the player's chip both land here. */
