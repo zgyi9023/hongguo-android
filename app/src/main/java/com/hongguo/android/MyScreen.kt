@@ -1054,7 +1054,7 @@ private fun BackgroundDuckingSetting(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("背景音压低", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                text = "压低配乐与环境声、突出对白。自动：电视/车机/低性能设备用弱档，高性能手机用强档；播放页「更多」里也可快速切换。",
+                text = "压低配乐与环境声、突出对白。自动为弱档；播放画面底部「背景音」按钮也可快速切换，关档完全不处理音频。",
                 color = Muted,
                 fontSize = 12.sp,
                 lineHeight = 19.sp,

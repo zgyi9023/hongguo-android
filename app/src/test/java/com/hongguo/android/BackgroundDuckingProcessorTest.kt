@@ -91,13 +91,16 @@ class BackgroundDuckingProcessorTest {
         return 10 * log10(sum / count)
     }
 
-    @Test fun offIsExactCopyWithZeroLatency() {
+    @Test fun offIsNotInChainAtAll() {
+        // .16: OFF returns NOT_SET from configure so Media3 skips the processor
+        // entirely; the audio path is bit-identical to having no ducking processor.
         tier = BackgroundDuckingTier.OFF
-        val input = musicBed(seconds = 2)
-        val p = processor()
-        assertArrayEquals(input, p.process(input, chunkFrames = 1000))
+        val p = BackgroundDuckingProcessor { tier }
+        val format = AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
+        assertEquals(AudioFormat.NOT_SET, p.configure(format))
+        p.flush()
+        assertFalse(p.isActive)
         assertEquals(0L, p.latencyUs)
-        assertEquals(0, p.drain().size)
     }
 
     @Test fun weakAndStrongSuppressMusicBed() {
@@ -197,9 +200,14 @@ class BackgroundDuckingProcessorTest {
     }
 
     @Test fun togglingOnMidPlaybackEngagesWithoutDroppingAudio() {
-        tier = BackgroundDuckingTier.OFF
+        // .16: a player created while OFF has no processor in the chain at all and
+        // crossing OFF rebuilds it; within one chain, OFF->WEAK re-engages cleanly.
+        tier = BackgroundDuckingTier.WEAK
         val p = processor()
         val input = musicBed(seconds = 2)
+        tier = BackgroundDuckingTier.OFF
+        p.process(input, chunkFrames = 4096) // ramp down to bypass
+        assertEquals(0L, p.latencyUs)
         assertArrayEquals(input.copyOfRange(0, 48_000),
             p.process(input.copyOfRange(0, 48_000), chunkFrames = 4096))
         tier = BackgroundDuckingTier.WEAK
@@ -236,12 +244,13 @@ class BackgroundDuckingProcessorTest {
             resolve(BackgroundDuckingMode.AUTO, big = true, high = true).tier)
         assertEquals(BackgroundDuckingTier.WEAK,
             resolve(BackgroundDuckingMode.AUTO, big = false, high = false).tier)
-        // High-performance phone auto -> AI when available, strong DSP (degraded) until then.
-        assertEquals(BackgroundDuckingTier.AI,
+        // .16: auto is WEAK on every device class (the .15 strong-auto phone went
+        // effectively silent for the user); explicit AI still degrades to strong DSP.
+        assertEquals(BackgroundDuckingTier.WEAK,
             resolve(BackgroundDuckingMode.AUTO, big = false, high = true, ai = true).tier)
-        val degraded = resolve(BackgroundDuckingMode.AUTO, big = false, high = true)
-        assertEquals(BackgroundDuckingTier.STRONG, degraded.tier)
-        assertTrue(degraded.aiDegraded)
+        val auto = resolve(BackgroundDuckingMode.AUTO, big = false, high = true)
+        assertEquals(BackgroundDuckingTier.WEAK, auto.tier)
+        assertFalse(auto.aiDegraded)
         val explicitAi = resolve(BackgroundDuckingMode.AI, big = true, high = false)
         assertEquals(BackgroundDuckingTier.STRONG, explicitAi.tier)
         assertTrue(explicitAi.aiDegraded)

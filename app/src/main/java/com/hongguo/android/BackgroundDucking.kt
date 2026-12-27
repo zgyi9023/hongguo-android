@@ -60,12 +60,12 @@ internal fun resolveBackgroundDucking(
     BackgroundDuckingMode.AI ->
         if (aiAvailable) BackgroundDuckingResolution(BackgroundDuckingTier.AI, false)
         else BackgroundDuckingResolution(BackgroundDuckingTier.STRONG, true)
-    BackgroundDuckingMode.AUTO -> when {
-        bigScreen || !highPerformance ->
-            BackgroundDuckingResolution(BackgroundDuckingTier.WEAK, false)
-        aiAvailable -> BackgroundDuckingResolution(BackgroundDuckingTier.AI, false)
-        else -> BackgroundDuckingResolution(BackgroundDuckingTier.STRONG, true)
-    }
+    // .15 auto-picked STRONG on high-performance phones and the user reported the phone
+    // went effectively silent (and stayed silent after switching off, because the
+    // processor stayed in the chain). Auto is WEAK everywhere until the strong tier is
+    // verified on real hardware; explicit STRONG/AI choices still get the strong tier.
+    BackgroundDuckingMode.AUTO ->
+        BackgroundDuckingResolution(BackgroundDuckingTier.WEAK, false)
 }
 
 /** DSP parameters per tier; identity values make the STFT chain transparent. */
@@ -78,11 +78,12 @@ internal data class BackgroundDuckingParams(
 ) {
     companion object {
         val IDENTITY = BackgroundDuckingParams(1f, 1f, 0f, 1f, 0f)
-        // Tuned on the synthetic prototype mirrored in BackgroundDuckingProcessorTest:
-        // weak suppresses pause/BGM-only background by ~6.4/6.6 dB, strong by ~7.8/8.4 dB,
-        // while speech-like centre dialogue stays within +0.4 dB.
-        val WEAK = BackgroundDuckingParams(0.45f, 0.40f, 1.0f, 1.14f, 1.0f)
-        val STRONG = BackgroundDuckingParams(0.27f, 0.28f, 1.4f, 1.22f, 1.55f)
+        // .16 gentler than the .15 prototype tuning: higher floors and side gain plus a
+        // dialogue lift keep overall loudness close to the unprocessed mix, so ducking
+        // can never read as "no sound" on a phone speaker. Background still drops
+        // several dB in pauses; see BackgroundDuckingProcessorTest.
+        val WEAK = BackgroundDuckingParams(0.55f, 0.50f, 1.0f, 1.10f, 0.8f)
+        val STRONG = BackgroundDuckingParams(0.38f, 0.40f, 1.4f, 1.18f, 1.2f)
 
         fun forTier(tier: BackgroundDuckingTier): BackgroundDuckingParams = when (tier) {
             BackgroundDuckingTier.OFF -> IDENTITY

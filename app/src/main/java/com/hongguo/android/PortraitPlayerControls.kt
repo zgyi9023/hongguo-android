@@ -119,6 +119,9 @@ internal fun PortraitPlayerBottomBar(
     onSeasons: () -> Unit = {},
     onToggleDanmaku: () -> Unit,
     onSpeed: () -> Unit,
+    duckingLabel: String = "自动",
+    showDucking: Boolean = false,
+    onDucking: () -> Unit = {},
     seekBar: @Composable () -> Unit,
 ) {
     val safeInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars)
@@ -202,6 +205,17 @@ internal fun PortraitPlayerBottomBar(
                 ) {
                     DanmakuGlyph(danmakuEnabled, if (danmakuEnabled) CoralGlow else Color.White, Modifier.size(24.dp))
                 }
+            }
+            // 背景音压低一级按钮：点按弹出对话框选档（与倍速一致），不藏二级菜单。
+            Box(
+                Modifier.widthIn(min = 64.dp).heightIn(min = 48.dp).testTag("player_ducking")
+                    .clickable(role = Role.Button, onClickLabel = "背景音压低", onClick = onDucking)
+                    .semantics { contentDescription = "背景音压低，当前$duckingLabel" }
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("背景·$duckingLabel", color = if (showDucking) CoralGlow else Color.White,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             Box(
                 Modifier.widthIn(min = 52.dp).heightIn(min = 48.dp).testTag("player_speed")

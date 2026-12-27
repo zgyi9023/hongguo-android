@@ -89,12 +89,19 @@ internal fun createVideoPlayer(
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean,
         ): AudioSink {
-            val ducking = BackgroundDuckingProcessor().also { duckingRef.set(it) }
+            // OFF: the ducking processor is not put in the chain at all (.14-identical
+            // audio path). Crossing the OFF boundary rebuilds the player so the new
+            // chain takes effect immediately at the same position.
+            val ducking = if (BackgroundDucking.tier == BackgroundDuckingTier.OFF) null
+            else BackgroundDuckingProcessor().also { duckingRef.set(it) }
             return episodeAudioSink(
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(ducking, PlaybackLoudnessProcessor())),
+                    .setAudioProcessors(
+                        if (ducking == null) arrayOf(PlaybackLoudnessProcessor())
+                        else arrayOf(ducking, PlaybackLoudnessProcessor())
+                    ),
                 audioTrackProvider,
                 latencyUsProvider = { duckingRef.get()?.latencyUs ?: 0L },
             )
@@ -515,6 +522,9 @@ internal fun rememberVideoPlayback(
     autoPlayNext: Boolean = true,
     keepAliveInBackground: Boolean = false,
     seeking: Boolean = false,
+    /** False when background ducking is OFF: the processor stays out of the audio
+     *  chain entirely, and crossing the OFF boundary rebuilds the player in place. */
+    duckingEnabled: Boolean = true,
 ): VideoPlaybackUi {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -612,7 +622,7 @@ internal fun rememberVideoPlayback(
         active.addMediaSource(acquired.handle.mediaSource)
     }
 
-    DisposableEffect(lifecycle, enabled) {
+    DisposableEffect(lifecycle, enabled, duckingEnabled) {
         var frameListener: VideoFrameMetadataListener? = null
         var playerListener: Player.Listener? = null
 

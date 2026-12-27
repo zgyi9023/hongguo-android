@@ -920,6 +920,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         playbackSpeed = state.playbackSpeed,
         queuedNextVideo = state.queuedNextVideo,
         autoPlayNext = state.autoPlayNext,
+        duckingEnabled = state.backgroundDucking != com.hongguo.android.BackgroundDuckingMode.OFF,
     )
     val loadingAllowed = rememberEpisodeLoadingAllowed(
         episodeId = episode.id,

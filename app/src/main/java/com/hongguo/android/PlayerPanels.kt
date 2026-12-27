@@ -62,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -169,6 +171,38 @@ internal fun PlayerControlPopup(
                 .testTag("${tag}_list")) {
                 content()
             }
+        }
+    }
+}
+
+/** 背景音压低档位对话框：与清晰度/倍速同款弹窗列表，当前档高亮打勾，选完即时生效。 */
+@Composable
+internal fun BackgroundDuckingOptions(
+    current: BackgroundDuckingMode,
+    onSelect: (BackgroundDuckingMode) -> Unit,
+) {
+    val resolution by BackgroundDucking.resolution.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+        Text("背景音压低", color = Color.White.copy(alpha = .75f), fontWeight = FontWeight.Medium, fontSize = 13.sp,
+            modifier = Modifier.padding(start = 11.dp, top = 4.dp, bottom = 8.dp))
+        BackgroundDuckingMode.entries.forEach { mode ->
+            val isSelected = current == mode
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isSelected) PlayerOverlayAccent.copy(alpha = .12f) else Color.Transparent)
+                .testTag("player_ducking_${mode.key}")
+                .semantics { selected = isSelected; contentDescription = "背景音压低${mode.label}" }
+                .clickable { onSelect(mode) }.padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(mode.label, modifier = Modifier.weight(1f),
+                    color = if (isSelected) PlayerOverlayAccent else Color.White, fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                if (isSelected) Icon(AppIcons.Check, null, tint = PlayerOverlayAccent, modifier = Modifier.size(17.dp))
+            }
+        }
+        if (resolution.aiDegraded) {
+            Text("AI增强模型尚未就绪，当前按强档运行", color = Color.White.copy(alpha = .55f), fontSize = 12.sp,
+                modifier = Modifier.padding(start = 11.dp, top = 6.dp, bottom = 4.dp))
         }
     }
 }

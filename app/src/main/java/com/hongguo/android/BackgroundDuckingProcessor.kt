@@ -81,7 +81,12 @@ internal class BackgroundDuckingProcessor(
     private val outIm = FloatArray(FFT_SIZE)
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
-        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT &&
+        // OFF means the processor is not in the chain at all: returning NOT_SET makes
+        // Media3 skip it entirely, so the off state is bit-identical to .14. Crossing
+        // the OFF boundary rebuilds the player (see rememberVideoPlayback), which
+        // reconfigures the sink with the new chain.
+        if (tierProvider() != BackgroundDuckingTier.OFF &&
+            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT &&
             inputAudioFormat.channelCount in 1..2 && inputAudioFormat.sampleRate > 0
         ) inputAudioFormat else AudioFormat.NOT_SET
 
@@ -102,6 +107,7 @@ internal class BackgroundDuckingProcessor(
     }
 
     private fun resetState() {
+        failed = false
         state = State.BYPASS
         fadePosition = 0
         params = BackgroundDuckingParams.IDENTITY
@@ -111,9 +117,56 @@ internal class BackgroundDuckingProcessor(
         backgroundReady = false
     }
 
+    private var diagCalls = 0
+    private var diagOutEnergy = 0.0
+    private var diagOutCount = 0L
+
+    private var failed = false
+
     override fun queueInput(inputBuffer: ByteBuffer) {
+        if (failed) {
+            val output = replaceOutputBuffer(inputBuffer.remaining())
+            output.put(inputBuffer)
+            output.flip()
+            return
+        }
+        try {
+            queueInputInternal(inputBuffer)
+        } catch (e: Exception) {
+            // Never let a DSP fault kill the audio renderer: fall back to a plain copy
+            // for the rest of this stream and say so in the log.
+            failed = true
+            state = State.BYPASS
+            latencyUs = 0
+            android.util.Log.e("HGDUCK", "processor failed, bypassing", e)
+            val output = replaceOutputBuffer(inputBuffer.remaining())
+            output.put(inputBuffer)
+            output.flip()
+        }
+    }
+
+    private fun queueInputInternal(inputBuffer: ByteBuffer) {
         val channels = inputAudioFormat.channelCount
         val tier = tierProvider()
+        if (++diagCalls % 200 == 1) {
+            val dup = inputBuffer.duplicate().order(inputBuffer.order()).asShortBuffer()
+            var energy = 0.0
+            var peak = 0
+            while (dup.hasRemaining()) {
+                val v = dup.get().toInt()
+                energy += v.toDouble() * v
+                if (kotlin.math.abs(v) > peak) peak = kotlin.math.abs(v)
+            }
+            val rms = if (dup.capacity() > 0) kotlin.math.sqrt(energy / dup.capacity()) else 0.0
+            android.util.Log.i(
+                "HGDUCK",
+                "call=$diagCalls tier=$tier state=$state ch=$channels rate=${inputAudioFormat.sampleRate} " +
+                    "enc=${inputAudioFormat.encoding} order=${inputBuffer.order()} remaining=${inputBuffer.remaining()} " +
+                    "inRms=${rms.toInt()} inPeak=$peak outRms=" +
+                    (if (diagOutCount > 0) kotlin.math.sqrt(diagOutEnergy / diagOutCount).toInt() else -1),
+            )
+            diagOutEnergy = 0.0; diagOutCount = 0
+        }
         if (channels != 2 || (tier == BackgroundDuckingTier.OFF && state == State.BYPASS)) {
             // Mono has no side channel to duck; off is a bulk copy with no per-sample work.
             val output = replaceOutputBuffer(inputBuffer.remaining())
@@ -297,6 +350,8 @@ internal class BackgroundDuckingProcessor(
             }
             output.putShort(clampSample(left))
             output.putShort(clampSample(right))
+            diagOutEnergy += left * left + right * right
+            diagOutCount += 2
         }
         if (state == State.FADING_IN || state == State.FADING_OUT) fadePosition += HOP
         olaL.copyInto(olaL, 0, HOP, FFT_SIZE)

@@ -321,7 +321,7 @@ internal fun rememberEpisodeLoadingAllowed(
     return waitingForFrameTooLong
 }
 
-private enum class PlayerPopup { SPEED, QUALITY, DANMAKU }
+private enum class PlayerPopup { SPEED, QUALITY, DANMAKU, DUCKING }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -345,6 +345,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val showSpeed = popup == PlayerPopup.SPEED
     val showQuality = popup == PlayerPopup.QUALITY
     val showDanmaku = popup == PlayerPopup.DANMAKU
+    val showDucking = popup == PlayerPopup.DUCKING
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
     val dismissComments = { showComments = false }
     var showMore by rememberSaveable(detail.id) { mutableStateOf(false) }
@@ -446,6 +447,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,
         seeking = seeking,
+        duckingEnabled = state.backgroundDucking != BackgroundDuckingMode.OFF,
     )
     val toggleSpeedLock: () -> Boolean = {
         if (active && doubleSpeedHeld && !sheetOpen && activeVideo != null &&
@@ -827,6 +829,22 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ) {
             Text(if (compact) speedLabel else "倍速 $speedLabel", color = if (showSpeed) PlayerOverlayAccent else Color.White,
                 fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        // 背景音压低一级按钮：点按弹出对话框选档（与倍速一致），不藏二级菜单。
+        Box(
+            Modifier.height(44.dp).widthIn(min = if (compact) 64.dp else 104.dp)
+                .playerControlBackground(showDucking)
+                .testTag("player_ducking")
+                .clickable(onClickLabel = "背景音压低") { popup = if (showDucking) null else PlayerPopup.DUCKING }
+                .semantics { contentDescription = "背景音压低，当前${state.backgroundDucking.label}" }
+                .padding(horizontal = if (compact) 5.dp else 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (compact) "背景·${state.backgroundDucking.label}" else "背景音·${state.backgroundDucking.label}",
+                color = if (showDucking) PlayerOverlayAccent else Color.White,
+                fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
         }
     }
 
@@ -1284,6 +1302,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onSeasons = { popup = null; showSeasons = true },
                 onToggleDanmaku = { model.setDanmakuEnabled(!state.danmaku.enabled) },
                 onSpeed = { popup = if (showSpeed) null else PlayerPopup.SPEED },
+                duckingLabel = state.backgroundDucking.label,
+                showDucking = showDucking,
+                onDucking = { popup = if (showDucking) null else PlayerPopup.DUCKING },
             ) {
                 ThinPortraitSeekBar(
                     value = fraction,
@@ -1312,6 +1333,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         applyQualitySelection(quality)
                         popup = null
                     }
+                }
+            }
+            PlayerControlPopup(showDucking, anchor, playerOrigin, landscape, "player_ducking",
+                onDismiss = { popup = null }, centerOnAnchor = true, pivotX = .5f) {
+                BackgroundDuckingOptions(state.backgroundDucking) { mode ->
+                    model.setBackgroundDucking(mode)
+                    popup = null
                 }
             }
             PlayerControlPopup(showDanmaku, anchor, playerOrigin, landscape, "player_danmaku_side",
