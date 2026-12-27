@@ -83,7 +83,12 @@ internal data class BackgroundDuckingParams(
         // can never read as "no sound" on a phone speaker. Background still drops
         // several dB in pauses; see BackgroundDuckingProcessorTest.
         val WEAK = BackgroundDuckingParams(0.55f, 0.50f, 1.0f, 1.10f, 0.8f)
-        val STRONG = BackgroundDuckingParams(0.38f, 0.40f, 1.4f, 1.18f, 1.2f)
+        // .17: strong pulled further from weak now that the background tracker
+        // actually learns sustained BGM (see processor). Synthetic centred-BGM +
+        // dialogue mix: weak pause BGM about -6 dB, strong about -10.5 dB, dialogue
+        // projection about 0 dB in both, so tiers are clearly distinguishable
+        // without dialogue going hollow or overall loudness collapsing.
+        val STRONG = BackgroundDuckingParams(0.32f, 0.32f, 1.6f, 1.24f, 1.5f)
 
         fun forTier(tier: BackgroundDuckingTier): BackgroundDuckingParams = when (tier) {
             BackgroundDuckingTier.OFF -> IDENTITY

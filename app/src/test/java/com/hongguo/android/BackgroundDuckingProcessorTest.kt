@@ -117,13 +117,46 @@ class BackgroundDuckingProcessorTest {
             assertEquals(16_000L, p.latencyUs)
             suppression[candidate] = inputDb - rmsDb(output, 48_000 * 2)
         }
-        // Prototype (same algorithm, synthetic bed): weak ~6.6 dB, strong ~8.4 dB.
+        // .17 tracker fix: sustained BGM is learned, so tiers separate clearly.
         assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]}",
             suppression.getValue(BackgroundDuckingTier.WEAK) > 4.0)
         assertTrue("strong ${suppression[BackgroundDuckingTier.STRONG]}",
-            suppression.getValue(BackgroundDuckingTier.STRONG) > 6.0)
+            suppression.getValue(BackgroundDuckingTier.STRONG) > 7.0)
         assertTrue(suppression.getValue(BackgroundDuckingTier.STRONG) >
-            suppression.getValue(BackgroundDuckingTier.WEAK))
+            suppression.getValue(BackgroundDuckingTier.WEAK) + 2.0)
+    }
+
+    @Test fun centredMusicInSpeechBandIsLearnedAndDucked() {
+        // Regression for .16 "调节没有反应": identical channels (centred BGM, the
+        // common short-drama mix) with energy in the 250-500 Hz speech band. The old
+        // speech-band freeze locked the background estimate near silence, so both
+        // tiers capped around -4.5 dB and switching tiers was inaudible.
+        val rate = 48_000
+        val frames = rate * 6
+        val input = ShortArray(frames * 2)
+        for (i in 0 until frames) {
+            val t = i.toDouble() / rate
+            var value = 0.16 * sin(2 * PI * 55 * t) + 0.10 * sin(2 * PI * 110 * t)
+            for (freq in listOf(220.0, 261.6, 329.6, 392.0)) {
+                value += 0.10 * sin(2 * PI * freq * t)
+            }
+            val sample = (value * 20_000).roundToInt().toShort()
+            input[2 * i] = sample
+            input[2 * i + 1] = sample
+        }
+        val inputDb = rmsDb(input, rate * 3)
+        val suppression = mutableMapOf<BackgroundDuckingTier, Double>()
+        for (candidate in listOf(BackgroundDuckingTier.WEAK, BackgroundDuckingTier.STRONG)) {
+            tier = candidate
+            val output = processor().let { it.process(input) + it.drain() }
+            suppression[candidate] = inputDb - rmsDb(output, rate * 3)
+        }
+        assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]}",
+            suppression.getValue(BackgroundDuckingTier.WEAK) > 4.0)
+        assertTrue("strong ${suppression[BackgroundDuckingTier.STRONG]}",
+            suppression.getValue(BackgroundDuckingTier.STRONG) > 8.0)
+        assertTrue(suppression.getValue(BackgroundDuckingTier.STRONG) >
+            suppression.getValue(BackgroundDuckingTier.WEAK) + 2.5)
     }
 
     @Test fun centreDialogueSurvivesOverMusicBed() {

@@ -194,7 +194,16 @@ internal fun BackgroundDuckingOptions(
                 .semantics { selected = isSelected; contentDescription = "背景音压低${mode.label}" }
                 .clickable { onSelect(mode) }.padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(mode.label, modifier = Modifier.weight(1f),
+                // Show the tier auto/AI actually resolve to, so switching between
+                // 自动 and 弱 (or AI增强 and 强) does not read as "no reaction".
+                Text(
+                    when (mode) {
+                        BackgroundDuckingMode.AUTO -> "自动（弱）"
+                        BackgroundDuckingMode.AI ->
+                            if (resolution.aiDegraded) "AI增强（强档）" else mode.label
+                        else -> mode.label
+                    },
+                    modifier = Modifier.weight(1f),
                     color = if (isSelected) PlayerOverlayAccent else Color.White, fontSize = 14.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 if (isSelected) Icon(AppIcons.Check, null, tint = PlayerOverlayAccent, modifier = Modifier.size(17.dp))

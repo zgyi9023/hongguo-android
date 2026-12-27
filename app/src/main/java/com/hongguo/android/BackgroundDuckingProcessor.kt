@@ -305,9 +305,21 @@ internal class BackgroundDuckingProcessor(
             if (!backgroundReady) {
                 background[bin] = powerSmooth[bin]
             } else if (powerSmooth[bin] < background[bin]) {
-                background[bin] += 0.18f * (powerSmooth[bin] - background[bin])
-            } else if (!(speechBand[bin] && powerSmooth[bin] > 4f * maxOf(background[bin], 1e-12f))) {
-                background[bin] += 0.003f * (powerSmooth[bin] - background[bin])
+                background[bin] += 0.05f * (powerSmooth[bin] - background[bin])
+            } else {
+                // .17: the speech-band freeze used to block upward tracking entirely
+                // whenever power exceeded 4x the estimate. The estimate starts near
+                // silence (first frame is mostly zero padding), so sustained music in
+                // the 300-3400 Hz band never got learned, the Wiener term stayed near
+                // 1 and weak/strong both capped out around -4.5 dB in pauses -- the
+                // user reported switching tiers made no audible difference. Frozen
+                // bins now still leak upward at 30% rate: dialogue bursts (short,
+                // sparse) barely move the estimate, sustained BGM is learned within
+                // a second or two and actually gets ducked.
+                val frozen = speechBand[bin] &&
+                    powerSmooth[bin] > 4f * maxOf(background[bin], 1e-12f)
+                background[bin] += (if (frozen) 0.003f else 0.01f) *
+                    (powerSmooth[bin] - background[bin])
             }
             val floor = (p.midFloor * midFloorScale[bin]).coerceIn(0.03f, 1f)
             val wiener = (1f - p.backgroundAlpha * alphaScale[bin] * background[bin] /
