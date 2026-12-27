@@ -39,6 +39,8 @@ internal fun DanmakuOverlay(
     bandHeightPx: Float = 0f,
     /** TV/car: cap danmaku frame rate/count for weak big-screen GPUs. */
     lowPowerMode: Boolean = false,
+    /** Freeze rendering while the seek bar is being dragged. */
+    renderPaused: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -86,6 +88,7 @@ internal fun DanmakuOverlay(
         },
         update = { view ->
             view.lowPowerMode = lowPowerMode
+            view.renderPaused = renderPaused
             view.setBandHeight(bandHeightPx)
             if (boundPrefs[0] != renderPrefs) {
                 boundPrefs[0] = renderPrefs
