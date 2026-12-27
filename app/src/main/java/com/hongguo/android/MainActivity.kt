@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
                                         accountState.websiteProfile?.avatarUrl else accountState.profile?.avatarUrl,
                                     accountStatus = when (accountState.sessionStatus) {
                                         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
-                                        AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
+                                        AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "播放记录自动同步已开启" else "播放记录自动同步已关闭"
                                         AccountSessionStatus.RESTORING -> "正在读取并验证本机账号"
                                         AccountSessionStatus.NEEDS_VERIFICATION -> if (accountState.localReadFailed)
                                             "本机账号读取失败，点击重试" else "已保存账号，等待重新验证"

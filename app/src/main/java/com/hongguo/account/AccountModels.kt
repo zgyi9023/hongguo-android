@@ -41,10 +41,15 @@ data class AccountState(
     /** Platform release text of upcoming reservations, such as 预计11月21日上线, keyed by the entry's card id. */
     val reservationReleaseTexts: Map<String, String> = emptyMap(),
     val historyError: String? = null,
+    /** True while a cloud history pull (auto or manual) is in flight. */
+    val historySyncing: Boolean = false,
+    val lastHistorySyncAt: Long = 0,
     val likesError: String? = null,
     val favoritesError: String? = null,
     val reservationsError: String? = null,
-    val syncEnabled: Boolean = false,
+    val syncEnabled: Boolean = true,
+    /** Automatic playback-record sync (upload + pull); default on, user can turn it off. */
+    val autoSync: Boolean = true,
     val message: String? = null,
     val selectedSection: AccountSection = AccountSection.FAVORITES,
     val favoriteUncertainIds: Set<String> = emptySet(),
@@ -89,7 +94,8 @@ internal data class AccountCache(
     val pending: Map<String, PendingProgress> = emptyMap(),
     val favoriteAttempts: Map<String, FavoriteAttempt> = emptyMap(),
     val hiddenFavoriteIds: Set<String> = emptySet(),
-    val syncEnabled: Boolean = false,
+    val syncEnabled: Boolean = true,
+    val autoSync: Boolean = true,
     val lastSyncAt: Long = 0,
 )
 

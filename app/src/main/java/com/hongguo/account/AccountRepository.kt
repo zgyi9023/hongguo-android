@@ -191,6 +191,11 @@ class AccountRepository internal constructor(
     private val favoriteJobs = mutableMapOf<String, Job>()
     private val lastUploaded = mutableMapOf<String, PendingProgress>()
     private var lastProgressUploadAt = 0L
+    /** Refresh requests arriving while one is in flight coalesce into one follow-up run instead of cancelling it. */
+    private var pendingFullRefresh = false
+    private var pendingHistorySync = false
+    private var pendingHistoryForce = false
+    private var lastHistoryPullAt = 0L
 
     val ownerKey: String? get() = synchronized(lock) {
         disk.profile?.id?.takeIf { mutableState.value.sessionStatus == AccountSessionStatus.LOGGED_IN }?.let { "$it:$ownerGeneration" }
@@ -326,7 +331,7 @@ class AccountRepository internal constructor(
         val visible = if (c.hiddenFavoriteIds.isEmpty()) c.favorites else c.favorites.filterNot { it.card.id in c.hiddenFavoriteIds }
         mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = visible, likes = c.likes,
             reservations = c.reservations, reservationOnlineIds = c.reservationOnlineIds,
-            reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
+            reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.autoSync, autoSync = c.autoSync,
             hiddenFavoriteIds = c.hiddenFavoriteIds, favoriteUncertainIds = c.favoriteAttempts.keys - c.hiddenFavoriteIds,
             favoriteRemovalIssue = state.favoriteRemovalIssue?.takeIf { issue -> visible.any { it.card.id == issue.seriesId } },
             pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt)
@@ -350,6 +355,7 @@ class AccountRepository internal constructor(
 
     private fun resetRequestsLocked() {
         loginJob?.cancel(); refreshJob?.cancel(); progressJob?.cancel()
+        pendingFullRefresh = false; pendingHistorySync = false; pendingHistoryForce = false
         networkRetryJob?.cancel()
         progressJob = null; progressWriting = false; progressTaskId++
         favoriteRevision++
@@ -359,7 +365,7 @@ class AccountRepository internal constructor(
         episodeComments.cancelAll()
         mutableState.value = mutableState.value.copy(busy = false, waitingForNetwork = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
             phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(), favoriteRemovalIssue = null,
-            reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null)
+            reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null, historySyncing = false)
     }
 
     /** A canceled scan, verification or old player can never restore a superseded account. */
@@ -540,7 +546,13 @@ class AccountRepository internal constructor(
     /** A new default network may arrive while the old profile request is still failing. */
     internal fun onNetworkAvailable() = synchronized(lock) {
         networkRevision++
-        if (mutableState.value.waitingForNetwork) scheduleVerificationLocked()
+        val snapshot = mutableState.value
+        if (snapshot.waitingForNetwork) scheduleVerificationLocked()
+        else if (snapshot.sessionStatus == AccountSessionStatus.LOGGED_IN && snapshot.autoSync &&
+            (snapshot.historyError != null || snapshot.favoritesError != null)) {
+            // A pull that failed offline used to stay stale until the next manual entry past the throttle.
+            refresh()
+        }
     }
 
     private fun scheduleVerificationLocked() {
@@ -604,6 +616,16 @@ class AccountRepository internal constructor(
             }
             refreshLists(g, credentials)
             if (current(g)) scheduleProgress(false)
+            synchronized(lock) {
+                if (generation == g) {
+                    refreshJob = null
+                    if (pendingHistorySync || pendingFullRefresh) {
+                        val force = pendingHistoryForce
+                        pendingHistorySync = false; pendingFullRefresh = false; pendingHistoryForce = false
+                        syncHistoryNow(manual = force)
+                    }
+                }
+            }
         }
     }
 
@@ -615,28 +637,83 @@ class AccountRepository internal constructor(
                 if (snapshot.localReadFailed) readSavedAccountLocked() else restoreLocked()
             }
             AccountSessionStatus.LOGGED_IN -> {
-                val credentials = disk.credentials ?: return
-                val g = generation
-                refreshJob?.cancel()
-                refreshJob = scope.launch(io) {
-                    refreshLists(g, credentials)
-                    if (current(g)) scheduleProgress(true)
-                }
+                if (refreshJob?.isActive == true) { pendingFullRefresh = true; return }
+                startRefreshLocked(AccountSection.entries, expediteProgress = true)
             }
             AccountSessionStatus.RESTORING, AccountSessionStatus.SIGNED_OUT -> Unit
         }
         Unit
     }
 
-    private suspend fun refreshLists(g: Long, credentials: AccountCredentials) {
+    /**
+     * Manual/auto history sync: upload queued progress, then pull and merge cloud history only.
+     * Safe to call while another refresh runs; the request coalesces into a follow-up run
+     * instead of cancelling the in-flight pull (a frequent cause of "sometimes not synced" on TV,
+     * where entering the shelf, the account page and playback exit all request refreshes).
+     */
+    /**
+     * [manual] = user tapped 手动同步: runs once even when automatic sync is off.
+     * Automatic triggers (entering history, leaving the player, network recovery) pass false
+     * and are skipped entirely while the user has automatic sync off.
+     */
+    fun syncHistoryNow(manual: Boolean = true) = synchronized(lock) {
+        if (!manual && !mutableState.value.autoSync) return@synchronized Unit
+        when (mutableState.value.sessionStatus) {
+            AccountSessionStatus.LOGGED_IN -> {
+                if (mutableState.value.autoSync) scheduleProgress(true)
+                if (refreshJob?.isActive == true) { pendingHistorySync = true; pendingHistoryForce = pendingHistoryForce || manual }
+                else startRefreshLocked(listOf(AccountSection.HISTORY), expediteProgress = false, forceHistory = manual)
+            }
+            AccountSessionStatus.NEEDS_VERIFICATION, AccountSessionStatus.WEBSITE_ONLY -> refresh()
+            AccountSessionStatus.SIGNED_OUT ->
+                if (manual) state { it.copy(message = "登录红果账号后可同步观看历史") }
+            AccountSessionStatus.RESTORING -> { pendingHistorySync = true; pendingHistoryForce = pendingHistoryForce || manual }
+        }
+        Unit
+    }
+
+    /** Caller holds [lock] and has checked no refresh is active. */
+    private fun startRefreshLocked(sections: List<AccountSection>, expediteProgress: Boolean, forceHistory: Boolean = false) {
+        val credentials = disk.credentials ?: return
+        val g = generation
+        if (AccountSection.HISTORY in sections) {
+            lastHistoryPullAt = now()
+            mutableState.value = mutableState.value.copy(historySyncing = true)
+        }
+        refreshJob = scope.launch(io) {
+            try {
+                refreshLists(g, credentials, sections, forceHistory)
+                if (expediteProgress && current(g)) scheduleProgress(true)
+            } finally {
+                synchronized(lock) {
+                    if (generation == g) {
+                        refreshJob = null
+                        mutableState.value = mutableState.value.copy(historySyncing = false)
+                        val full = pendingFullRefresh; val history = pendingHistorySync; val force = pendingHistoryForce
+                        pendingFullRefresh = false; pendingHistorySync = false; pendingHistoryForce = false
+                        if (mutableState.value.sessionStatus == AccountSessionStatus.LOGGED_IN) {
+                            if (full) startRefreshLocked(AccountSection.entries, expediteProgress = true)
+                            else if (history) startRefreshLocked(listOf(AccountSection.HISTORY), expediteProgress = false, forceHistory = force)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshLists(g: Long, credentials: AccountCredentials,
+                                     sections: List<AccountSection> = AccountSection.entries,
+                                     forceHistory: Boolean = false) {
         if (!current(g)) return
         state { it.copy(busy = true) }
         var anySuccess = false
-        for (section in AccountSection.entries) {
+        for (section in sections) {
             if (!current(g)) return
             try {
                 when (section) {
                     AccountSection.HISTORY -> {
+                        // Automatic sync off: no pull (local records keep working); manual sync forces one pull.
+                        if (!forceHistory && !synchronized(lock) { cacheLocked().autoSync }) continue
                         val progress = runInterruptible(io) { gateway.history(credentials) }
                         // Watch records add works the progress list leaves out; a failure there keeps the progress list.
                         val records = try { runInterruptible(io) { gateway.readHistory(credentials) } }
@@ -648,7 +725,10 @@ class AccountRepository internal constructor(
                             // A detail batch can miss series; known names and posters survive, placeholders do not.
                             cache.copy(history = normalizeHistory(LibraryCodec.latestHistory(cache.history + rows)))
                         }
-                        if (current(g)) state { it.copy(historyError = null) }
+                        if (current(g)) {
+                            cacheChange(g) { it.copy(lastSyncAt = now()) }
+                            state { it.copy(historyError = null, lastHistorySyncAt = now()) }
+                        }
                     }
                     AccountSection.FAVORITES -> {
                         val readRevision = synchronized(lock) { favoriteRevision }
@@ -691,7 +771,8 @@ class AccountRepository internal constructor(
                 } }
             }
         }
-        val stats = try { runInterruptible(io) { gateway.stats(credentials) } }
+        val stats = if (sections.size < AccountSection.entries.size) null
+            else try { runInterruptible(io) { gateway.stats(credentials) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
         if (current(g)) {
@@ -716,14 +797,16 @@ class AccountRepository internal constructor(
     fun setSyncEnabled(enabled: Boolean) {
         val g = synchronized(lock) {
             if (mutableState.value.sessionStatus != AccountSessionStatus.LOGGED_IN) return
-            if (cacheLocked().syncEnabled == enabled) return
+            if (cacheLocked().autoSync == enabled) return
             generation
         }
-        // Enabling starts with future first-frame observations only, never an import of guest history.
-        if (!cacheChange(g) { it.copy(syncEnabled = enabled, pending = emptyMap()) }) return
-        progressJob?.cancel(); progressJob = null
+        if (!cacheChange(g) { it.copy(autoSync = enabled, syncEnabled = enabled,
+            pending = if (enabled) it.pending else emptyMap()) }) return
+        if (!enabled) { progressJob?.cancel(); progressJob = null }
         lastUploaded.clear(); lastObserved.clear()
-        state { it.copy(message = if (enabled) "已开启：只上报此后实际播放的进度，本机游客记录不会上传" else "已关闭播放进度上报，未发送的进度已移除") }
+        state { it.copy(message = if (enabled) "自动同步已开启：播放记录将自动上报并拉取合并"
+            else "自动同步已关闭：不再上报或拉取，本地记录照常；历史页手动同步仍可单次触发") }
+        if (enabled) syncHistoryNow(manual = false)
     }
 
     internal fun verifyFavoriteAccount() {
@@ -1035,7 +1118,7 @@ class AccountRepository internal constructor(
             synchronized(lock) {
                 if (ownerKey != this@AccountRepository.ownerKey || !validContentId(entry.card.id) || !validContentId(entry.episodeId) || entry.episodeIndex < 1) return@launch
                 val cache = cacheLocked()
-                if (!cache.syncEnabled) return@launch
+                if (!cache.autoSync) return@launch
                 val seen = lastObserved[entry.card.id]
                 if (seen != null && seen.revision >= sequence) return@launch
                 val duration = durationMs.coerceAtLeast(0)
@@ -1066,12 +1149,14 @@ class AccountRepository internal constructor(
                 forceProgressThroughSequence = maxOf(forceProgressThroughSequence, through)
             }
             scheduleProgress(true)
+            val due = synchronized(lock) { now() - lastHistoryPullAt >= 60_000 }
+            if (due) syncHistoryNow(manual = false)
         }
     }
 
     private fun scheduleProgress(force: Boolean) {
         synchronized(lock) {
-            if (ownerKey == null || !cacheLocked().syncEnabled || cacheLocked().pending.isEmpty()) return
+            if (ownerKey == null || !cacheLocked().autoSync || cacheLocked().pending.isEmpty()) return
             if (progressJob?.isActive == true) {
                 // Pause/finish can expedite a queued timer, but never replay a submitted write.
                 if (!force || progressWriting) return
@@ -1089,7 +1174,7 @@ class AccountRepository internal constructor(
                 try {
                     if (wait > 0) delay(wait)
                     val batch = synchronized(lock) {
-                        if (generation != g || progressTaskId != taskId || !cacheLocked().syncEnabled) emptyList()
+                        if (generation != g || progressTaskId != taskId || !cacheLocked().autoSync) emptyList()
                         else {
                             progressWriting = true
                             cacheLocked().pending.values.toList()

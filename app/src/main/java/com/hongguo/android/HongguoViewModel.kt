@@ -121,6 +121,8 @@ data class HongguoUiState(
     val followingError: String? = null,
     val immersiveResume: LibraryEntry? = null,
     val historyError: String? = null,
+    val historySyncing: Boolean = false,
+    val lastHistorySyncAt: Long = 0,
     val libraryCloud: Boolean = false,
     val query: String = "",
     val searchedQuery: String = "",
@@ -340,6 +342,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private data class AccountLibrary(
         val owner: String?, val history: List<LibraryEntry>, val favorites: List<LibraryEntry>,
         val historyError: String?, val favoritesError: String?, val hiddenFavoriteIds: Set<String>,
+        val historySyncing: Boolean = false, val lastHistorySyncAt: Long = 0,
     )
     private var lastLibraryRefreshOwner: String? = null
     private var lastLibraryRefreshAt = 0L
@@ -508,7 +511,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 }
                 val personal = owner?.let { withContext(Dispatchers.IO) { library.forHistoryOwner(it) }.state } ?: flowOf(null)
                 val accountLibrary = accounts.state.map {
-                    AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError, it.hiddenFavoriteIds)
+                    AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError, it.hiddenFavoriteIds, it.historySyncing, it.lastHistorySyncAt)
                 }.distinctUntilChanged()
                 combine(library.state, personal, accountLibrary) { device, scoped, account ->
                     Triple(device, scoped, account)
@@ -531,7 +534,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                                 }
                                 it.copy(favorites = localFavorites, chaseFavorites = chaseFavorites,
                                     chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
-                                    historyOwnerId = owner, historyError = account.historyError,
+                                    historyOwnerId = owner, historyError = account.historyError, historySyncing = account.historySyncing, lastHistorySyncAt = account.lastHistorySyncAt,
                                     immersiveResume = closing?.takeUnless { synced },
                                     libraryError = device.storageError ?: scoped?.storageError)
                             }
@@ -661,11 +664,14 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 val account = accounts.state.value
                 val now = android.os.SystemClock.elapsedRealtime()
                 val cloudPage = tab == AppTab.FAVORITES && state.value.libraryCloud
-                if (!cloudPage && account.sessionStatus == AccountSessionStatus.LOGGED_IN && !account.busy &&
+                if (!cloudPage && account.sessionStatus == AccountSessionStatus.LOGGED_IN &&
                     (account.profile?.id != lastLibraryRefreshOwner || now - lastLibraryRefreshAt >= 60_000)) {
                     lastLibraryRefreshOwner = account.profile?.id
                     lastLibraryRefreshAt = now
-                    accounts.refresh()
+                    // No busy gate: the repository coalesces concurrent requests. Gating on busy
+                    // silently dropped the entry refresh whenever startup/another page was syncing.
+                    if (tab == AppTab.PLAY_HISTORY || tab == AppTab.HISTORY) accounts.syncHistoryNow(manual = false)
+                    else accounts.refresh()
                 }
             }
             AppTab.CATEGORY -> if (!state.value.category.loaded && !state.value.category.loading) {
@@ -930,6 +936,12 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         recentFeedPreviews.forget(id)
         mutableState.update { it.copy(immersiveResume = it.immersiveResume?.takeUnless { saved -> saved.card.id == id }) }
         library.forHistoryOwner(view.historyOwnerId).deleteHistory(entry)
+    }
+    /** Manual history sync from the shelf/history page; bypasses the entry throttle. */
+    fun syncHistoryNow() {
+        lastLibraryRefreshOwner = accounts.state.value.profile?.id
+        lastLibraryRefreshAt = android.os.SystemClock.elapsedRealtime()
+        accounts.syncHistoryNow()
     }
     fun reloadLibrary() {
         library.reload()

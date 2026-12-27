@@ -177,7 +177,7 @@ private fun MyPage(
                             )
                             val sub = when {
                                 user.localReadFailed -> "登录资料仍保存在本机，可重新读取。"
-                                signed -> if (user.syncEnabled) "云端片单与观看进度同步已开启" else "云端片单已连接 · 进度同步已关闭"
+                                signed -> if (user.syncEnabled) "云端片单与观看进度同步已开启" else "云端片单已连接 · 自动同步已关闭"
                                 else -> "手机红果 App 扫码登录，跨端同步片单与预约。"
                             }
                             Text(sub, color = TvPalette.Muted, fontSize = 12.5.sp, maxLines = 2)
@@ -319,8 +319,8 @@ private fun MyPage(
                     else -> "已关闭"
                 }
                 TvSettingRow(
-                    title = "同步此后的观看进度",
-                    subtitle = if (signed) "仅上报此后实际播放的新进度" else "登录红果账号后可开启跨端同步",
+                    title = "自动同步播放记录",
+                    subtitle = if (signed) "默认开启；关闭后不上报不拉取，手动同步仍可单次触发" else "登录红果账号后默认开启跨端同步",
                     value = syncLabel,
                     activeValue = signed && user.syncEnabled,
                     enabled = signed,
@@ -516,7 +516,7 @@ internal fun TvQrLogin(user: AccountState, onRequest: () -> Unit, onOther: () ->
 @Composable
 internal fun TvAccountSyncDialog(enabled: Boolean, pending: Int, onToggle: (Boolean) -> Unit, onDismiss: () -> Unit) {
     TvConfirmDialog(
-        title = "同步此后的观看进度",
+        title = "自动同步播放记录",
         message = when {
             !enabled -> "当前已关闭。开启后仅上报此后实际播放的进度，不会上传本机旧记录。"
             pending > 0 -> "当前已开启，还有 $pending 条进度待上报。关闭后将移除未发送的进度。"
@@ -591,7 +591,7 @@ private fun TvPlaybackSettings(
             else -> "关"
         }
         TvSettingRow(
-            title = "同步此后的观看进度",
+            title = "自动同步播放记录",
             value = sync,
             activeValue = signed && user.syncEnabled,
             enabled = signed,
@@ -684,6 +684,25 @@ private fun ShelfPage(state: HongguoUiState, model: HongguoViewModel) {
                 )
             }
             Spacer(Modifier.weight(1f))
+            if (history) {
+                val signedIn = state.historyOwnerId != null
+                if (signedIn && state.lastHistorySyncAt > 0 && !state.historySyncing && state.historyError == null) {
+                    Text("上次同步 ${formatAccountSyncTime(state.lastHistorySyncAt)}",
+                        color = TvPalette.Muted, fontSize = 13.sp)
+                }
+                TvButton(
+                    label = when {
+                        !signedIn -> "登录后同步"
+                        state.historySyncing -> "同步中…"
+                        state.historyError != null -> "同步失败 · 重试"
+                        else -> "手动同步"
+                    },
+                    onClick = { if (signedIn) model.syncHistoryNow() else model.selectTab(AppTab.ACCOUNT) },
+                    enabled = !state.historySyncing,
+                    compact = true,
+                    modifier = Modifier.testTag("history_manual_sync"),
+                )
+            }
             if (entries.isNotEmpty() && state.libraryError == null) {
                 TvButton(
                     label = if (managing) "完成管理" else "管理",

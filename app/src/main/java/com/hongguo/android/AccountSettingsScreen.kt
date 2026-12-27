@@ -186,15 +186,15 @@ internal fun AccountSettingsScreen(
         ) {
             Column {
                 SettingSwitch(
-                    title = "同步此后观看进度",
+                    title = "自动同步播放记录",
                     subtitle = when {
-                        signedIn && state.syncEnabled -> "已开启：此后实际播放的剧集与进度将自动同步至红果账号"
-                        signedIn -> "默认关闭：开启后仅同步此后实际播放的进度，不上传本机旧记录"
+                        signedIn && state.syncEnabled -> "默认开启：播放记录自动上报并拉取合并，多设备接着看"
+                        signedIn -> "已关闭：不上报不拉取，本地记录照常；历史页手动同步仍可单次触发"
                         state.localReadFailed -> "重新读取本机账号后可管理观看进度同步"
                         sessionStatus == AccountSessionStatus.WEBSITE_ONLY -> "完成云账号连接后，才可开启观看进度同步"
                         sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "重新验证账号后，可管理观看进度同步"
                         sessionStatus == AccountSessionStatus.RESTORING -> "正在确认账号状态…"
-                        else -> "登录红果账号后可开启，开启后不会上传本机旧记录"
+                        else -> "登录红果账号后默认开启，可随时关闭"
                     },
                     checked = signedIn && state.syncEnabled,
                     enabled = signedIn && !state.busy,
