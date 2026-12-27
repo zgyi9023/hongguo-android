@@ -38,7 +38,19 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().testTag("play_history_screen")) {
         LocalPageHeader("观看历史", "play_history_back", model::closeMyLibrary, state.history.isNotEmpty(), managing,
-            { managing = !managing }, { confirmClear = true }, "history")
+            { managing = !managing }, { confirmClear = true }, "history",
+            syncLabel = when {
+                state.historyOwnerId == null -> "登录后同步"
+                state.historySyncing -> "同步中…"
+                state.historyError != null -> "同步失败·重试"
+                else -> "手动同步"
+            },
+            syncEnabled = !state.historySyncing,
+            onSync = { if (state.historyOwnerId != null) model.syncHistoryNow() else model.selectTab(AppTab.ACCOUNT) })
+        if (state.historyOwnerId != null && state.lastHistorySyncAt > 0 && !state.historySyncing && state.historyError == null) {
+            Text("上次同步 ${formatAccountSyncTime(state.lastHistorySyncAt)}", color = Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 56.dp, bottom = 4.dp))
+        }
         LocalLibraryList(state.history, true, managing, model, Modifier.fillMaxWidth().weight(1f), state.libraryError ?: state.historyError)
     }
     if (confirmClear) LocalClearDialog(true, model) { confirmClear = false }
@@ -67,12 +79,17 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
 @Composable
 private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, hasEntries: Boolean = false, managing: Boolean = false,
                             onManage: () -> Unit = {}, onClear: () -> Unit = {}, kind: String = "", showClear: Boolean = true,
-                            onRefresh: (() -> Unit)? = null) {
+                            onRefresh: (() -> Unit)? = null, syncLabel: String? = null,
+                            syncEnabled: Boolean = true, onSync: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
             Icon(AppIcons.ArrowBack, "返回", tint = Ink)
         }
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (syncLabel != null && onSync != null) {
+            TextButton(onClick = onSync, enabled = syncEnabled,
+                modifier = Modifier.testTag("history_manual_sync")) { Text(syncLabel, color = Muted) }
+        }
         if (onRefresh != null) {
             IconButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_$kind")) {
                 Icon(AppIcons.Refresh, "刷新收藏", tint = Muted)

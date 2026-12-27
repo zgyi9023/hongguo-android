@@ -92,6 +92,7 @@ class AccountViewModel internal constructor(
     fun retryWebsiteAccount() = repository.retryWebsiteAccount()
     fun logout() = repository.logout()
     fun refresh() = repository.refresh()
+    fun syncHistoryNow(manual: Boolean = true) = repository.syncHistoryNow(manual)
     fun setSyncEnabled(enabled: Boolean) = repository.setSyncEnabled(enabled)
     fun setFavorite(card: DramaCard, add: Boolean, expectedOwner: String? = ownerKey) = repository.setFavorite(card, add, expectedOwner)
     fun resolveFavorite(seriesId: String) = repository.resolveFavorite(seriesId)

@@ -213,7 +213,7 @@ internal object AccountDiskCodec {
             "likes" to Json.parse(LibraryCodec.encode(LibrarySnapshot(history = cache.likes))),
             "pending" to cache.pending.mapValues { (_, progress) -> mapOf("entry" to entry(progress.entry), "duration" to progress.durationMs, "revision" to progress.revision) },
             "attempts" to cache.favoriteAttempts.mapValues { (_, attempt) -> mapOf("add" to attempt.add, "at" to attempt.startedAt) },
-            "syncEnabled" to cache.syncEnabled, "lastSyncAt" to cache.lastSyncAt,
+            "syncEnabled" to cache.syncEnabled, "autoSync" to cache.autoSync, "lastSyncAt" to cache.lastSyncAt,
         ) },
     ))
 
@@ -257,7 +257,7 @@ internal object AccountDiskCodec {
                     val attempt = map(item)
                     FavoriteAttempt(attempt["add"] == true, number(attempt["at"]))
                 },
-                syncEnabled = cache["syncEnabled"] == true, lastSyncAt = number(cache["lastSyncAt"]),
+                syncEnabled = cache["autoSync"] != false, autoSync = cache["autoSync"] != false, lastSyncAt = number(cache["lastSyncAt"]),
             )
         }
         return AccountDisk(credentials, profile, accounts, number(root["smsRetryAt"]), websiteCredentials, websiteProfile)

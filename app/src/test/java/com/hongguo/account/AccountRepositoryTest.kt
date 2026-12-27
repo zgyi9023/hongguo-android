@@ -428,8 +428,8 @@ class AccountRepositoryTest {
         val repo = repository(store, api, login); runCurrent()
         repo.startQrLogin(); advanceTimeBy(2_001); runCurrent()
         assertNotNull(repo.ownerKey)
-        assertFalse(repo.state.value.syncEnabled)
-        repo.setSyncEnabled(true)
+        assertTrue(repo.state.value.autoSync)
+        repo.setSyncEnabled(false); repo.setSyncEnabled(true)
         val saved = checkNotNull(store.value.credentials)
         val restarted = repository(store, api, login); runCurrent()
         assertNotNull(restarted.ownerKey)
@@ -953,10 +953,11 @@ class AccountRepositoryTest {
         assertEquals(AccountSessionStatus.LOGGED_IN, repo.state.value.sessionStatus)
     }
 
-    @Test fun progressRequiresOptInAndMatchingOwnerAndConvertsOneBasedEpisodeIndex() = runTest {
+    @Test fun progressRequiresAutoSyncAndMatchingOwnerAndConvertsOneBasedEpisodeIndex() = runTest {
         val store = signedStore(); val api = Gateway()
         val repo = repository(store, api); runCurrent()
         val owner = repo.ownerKey
+        repo.setSyncEnabled(false)
         repo.reportProgress(entry, 60000, true, owner); runCurrent()
         assertTrue(api.uploaded.isEmpty())
         repo.setSyncEnabled(true)
@@ -1314,5 +1315,55 @@ class AccountRepositoryTest {
         repo.sendSms("+852 91234567"); runCurrent()
         assertEquals(1, login.sends)
         assertEquals(PhoneStep.CODE_SENT, repo.state.value.phoneStep)
+    }
+
+    @Test fun manualHistorySyncPullsMergesAndStamps() = runTest {
+        val api = Gateway(); val other = Series("7000000000000000009", "另一部")
+        val repo = repository(signedStore(), api); runCurrent()
+        api.historyValue = listOf(CloudProgress(other, "7100000000000000001", 2, 3000, 60000, 1700000001000))
+        repo.syncHistoryNow()
+        assertTrue(repo.state.value.historySyncing)
+        runCurrent()
+        assertFalse(repo.state.value.historySyncing)
+        assertNull(repo.state.value.historyError)
+        assertTrue(repo.state.value.lastHistorySyncAt > 0)
+        assertEquals(3, repo.state.value.history.single { it.card.id == other.id }.episodeIndex)
+    }
+
+    @Test fun concurrentRefreshRequestsCoalesceInsteadOfCancelling() = runTest {
+        val api = Gateway()
+        val repo = repository(signedStore(), api); runCurrent()
+        val before = api.historyCalls
+        repo.refresh(); repo.syncHistoryNow(); repo.refresh()
+        runCurrent()
+        // In-flight full refresh + one coalesced follow-up; nothing cancelled mid-pull.
+        assertEquals(before + 2, api.historyCalls)
+        assertNull(repo.state.value.historyError)
+    }
+
+    @Test fun failedHistorySyncRetriesWhenNetworkReturns() = runTest {
+        val api = Gateway()
+        val repo = repository(signedStore(), api); runCurrent()
+        api.historyError = java.io.IOException("offline")
+        repo.syncHistoryNow(); runCurrent()
+        assertNotNull(repo.state.value.historyError)
+        api.historyError = null
+        repo.onNetworkAvailable(); runCurrent()
+        assertNull(repo.state.value.historyError)
+    }
+
+    @Test fun autoSyncDefaultsOnAndManualSyncWorksWhileOff() = runTest {
+        val api = Gateway()
+        val repo = repository(signedStore(), api); runCurrent()
+        assertTrue(repo.state.value.autoSync)
+        repo.setSyncEnabled(false); runCurrent()
+        assertFalse(repo.state.value.autoSync)
+        val before = api.historyCalls
+        repo.syncHistoryNow(manual = false); runCurrent()
+        assertEquals(before, api.historyCalls)
+        repo.syncHistoryNow(manual = true); runCurrent()
+        assertEquals(before + 1, api.historyCalls)
+        repo.setSyncEnabled(true); runCurrent()
+        assertTrue(repo.state.value.autoSync)
     }
 }
