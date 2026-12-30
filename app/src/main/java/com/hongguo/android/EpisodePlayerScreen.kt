@@ -341,6 +341,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var scrollSyncing by remember { mutableStateOf<Int?>(null) }
     var showEpisodes by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showSeasons by rememberSaveable(detail.id) { mutableStateOf(false) }
+    // Phone unified with TV/car: tapping a season only browses its episodes.
+    val seasonBrowse = rememberSeasonBrowse(model, detail.id)
     var popup by rememberSaveable(detail.id, landscape) { mutableStateOf<PlayerPopup?>(null) }
     val showSpeed = popup == PlayerPopup.SPEED
     val showQuality = popup == PlayerPopup.QUALITY
@@ -695,10 +697,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     } else null
     val seasons: @Composable () -> Unit = {
         if (accountModel != null) {
-            SeasonSelector(detail, state, accountModel) { work ->
-                showEpisodes = false
-                showSeasons = false
-                model.playSeason(detail.id, work)
+            SeasonSelector(detail, state, accountModel,
+                browsingId = seasonBrowse.work?.series?.id,
+                onCurrent = { seasonBrowse.clear() }) { work ->
+                seasonBrowse.browse(work)
             }
         }
     }
@@ -706,6 +708,31 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val seasonChoices = rememberSeasonChoices(state)
     val hasSeasonPicker = accountModel != null && seasonChoices.size >= 2
     val watchedEntry = state.history.firstOrNull { it.card.id == detail.id }
+    val shownDetail = seasonBrowse.detail ?: detail
+    val browsingWork = seasonBrowse.work
+    val phoneChooser: @Composable (Modifier, Dp?) -> Unit = { modifier, maxGridHeight ->
+        EpisodeChooser(shownDetail, if (browsingWork == null) selected else -1, modifier,
+            maxGridHeight = maxGridHeight,
+            downloadedEpisodeIds = if (shownDetail.id == detail.id) downloadedEpisodeIds else emptySet(),
+            watchedEntry = state.history.firstOrNull { it.card.id == shownDetail.id },
+            following = browsingWork == null && following != null,
+            onToggleFollowing = if (browsingWork == null) toggleFollowing else null,
+            newAfter = if (browsingWork == null) following?.baseline else null,
+            seasons = seasons,
+            browsingSeasonNumber = browsingWork?.seasonNumber,
+            browseLoading = seasonBrowse.loading,
+            browseError = seasonBrowse.error) { index ->
+            val work = seasonBrowse.work
+            val browsed = seasonBrowse.detail
+            showEpisodes = false
+            showSeasons = false
+            if (work != null && browsed != null) {
+                model.playBrowsedSeasonEpisode(work, browsed, index, returnsToDetail = state.playerReturnsToDetail)
+            } else if (work == null) {
+                model.playEpisode(index)
+            }
+        }
+    }
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(active, cloudState?.message) {
         val msg = cloudState?.message ?: return@LaunchedEffect
@@ -1111,8 +1138,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     episodeCountLabel = detail.episodeCountLabel(),
                     statusBarInsets = WindowInsets(0, 0, 0, 0),
                     onBack = onPlayerBack,
-                    onShowEpisodes = { showEpisodes = true },
-                    onShowSeasons = if (hasSeasonPicker) ({ showSeasons = true }) else null,
+                    onShowEpisodes = { seasonBrowse.clear(); showEpisodes = true },
+                    onShowSeasons = if (hasSeasonPicker) ({ seasonBrowse.clear(); showSeasons = true }) else null,
                     title = detail.title,
                     onTitle = { showInfo = true },
                     onPictureInPicture = if (pip.supported && activeVideo != null) {
@@ -1297,9 +1324,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 speedLabel = speedLabel,
                 showSpeed = showSpeed,
                 onTitle = { model.showDetailFromPlayer() },
-                onEpisodes = { popup = null; showEpisodes = true },
+                onEpisodes = { popup = null; seasonBrowse.clear(); showEpisodes = true },
                 showSeasonPicker = hasSeasonPicker,
-                onSeasons = { popup = null; showSeasons = true },
+                onSeasons = { popup = null; seasonBrowse.clear(); showSeasons = true },
                 onToggleDanmaku = { model.setDanmakuEnabled(!state.danmaku.enabled) },
                 onSpeed = { popup = if (showSpeed) null else PlayerPopup.SPEED },
                 duckingLabel = state.backgroundDucking.label,
@@ -1351,16 +1378,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
-            EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
-                watchedEntry = watchedEntry,
-                following = following != null, onToggleFollowing = toggleFollowing,
-                newAfter = following?.baseline, seasons = seasons) { index ->
-                showEpisodes = false
-                model.playEpisode(index)
-            }
+            phoneChooser(Modifier.weight(1f), null)
         }
         PlayerSidePanel(visible = landscape && showSeasons, onDismiss = { showSeasons = false }, tag = "player_season_panel") {
-            SeasonPickerContent(detail, seasonChoices.size, seasons)
+            phoneChooser(Modifier.weight(1f), null)
         }
         PlayerSidePanel(visible = landscape && showInfo, onDismiss = { showInfo = false }, tag = "player_info_panel", fromStart = true) {
             DramaInfo(detail, selected, Modifier.weight(1f)) {
@@ -1480,12 +1501,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     if (showEpisodes && !landscape) {
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
-                EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
-                    downloadedEpisodeIds = downloadedEpisodeIds, watchedEntry = watchedEntry, following = following != null,
-                    onToggleFollowing = toggleFollowing, newAfter = following?.baseline, seasons = seasons) { index ->
-                    showEpisodes = false
-                    model.playEpisode(index)
-                }
+                phoneChooser(Modifier, (LocalConfiguration.current.screenHeightDp * .52f).dp)
                 Spacer(Modifier.height(20.dp))
             }
         }
@@ -1494,7 +1510,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     if (showSeasons && !landscape) {
         ModalBottomSheet(onDismissRequest = { showSeasons = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
-                SeasonPickerContent(detail, seasonChoices.size, seasons)
+                phoneChooser(Modifier, (LocalConfiguration.current.screenHeightDp * .52f).dp)
                 Spacer(Modifier.height(20.dp))
             }
         }
@@ -1867,17 +1883,6 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
     }
 }
 
-/** 选季面板内容：与选集面板共用同一份 SeasonSelector（含待上线季的预约行为）。 */
-@Composable
-private fun SeasonPickerContent(detail: DramaDetail, seasonCount: Int, seasons: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Text(detail.title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text("选季 · 共 $seasonCount 季", color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
-        seasons()
-    }
-}
-
 /**
  * The episode grid, current episode highlighted and scrolled into view. The grid stops at [maxGridHeight], or without
  * one fills whatever height [modifier] gives the chooser.
@@ -1890,6 +1895,9 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                            onToggleFollowing: (() -> Unit)? = null,
                            newAfter: Int? = null,
                            seasons: @Composable () -> Unit = {},
+                           browsingSeasonNumber: Int? = null,
+                           browseLoading: Boolean = false,
+                           browseError: String? = null,
                            onChoose: (Int) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1902,7 +1910,12 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
         }
         val cachedNote = if (downloadedEpisodeIds.isNotEmpty()) " · 已缓存 ${downloadedEpisodeIds.size} 集" else ""
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("${detail.episodeCountLabel()} · 当前第 ${detail.episodes[selected].index} 集$cachedNote",
+            Text(when {
+                    browseLoading -> "正在加载第 ${browsingSeasonNumber ?: ""} 季…"
+                    browseError != null -> browseError
+                    browsingSeasonNumber != null -> "第 $browsingSeasonNumber 季 · ${detail.episodeCountLabel()}（浏览中，点集播放）"
+                    else -> "${detail.episodeCountLabel()} · 当前第 ${detail.episodes[selected.coerceIn(detail.episodes.indices)].index} 集$cachedNote"
+                },
                 color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
             if (detail.serializing == true && detail.updateFrequency.isNotBlank()) {
                 Text(detail.updateFrequency, color = Color.White.copy(alpha = .8f), fontSize = 12.sp,
@@ -1910,8 +1923,8 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
             }
         }
         seasons()
-        val grid = key(detail.id, selected) { rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 5) * 5) }
-        if (detail.episodes.size > PlayerEpisodeRangeSize) PlayerEpisodeRanges(detail.episodes, selected, grid)
+        val grid = key(detail.id, selected) { rememberLazyGridState(initialFirstVisibleItemIndex = (selected.coerceAtLeast(0) / 5) * 5) }
+        if (detail.episodes.size > PlayerEpisodeRangeSize) PlayerEpisodeRanges(detail.episodes, selected.coerceAtLeast(0), grid)
         LazyVerticalGrid(columns = GridCells.Fixed(5), state = grid,
             modifier = (if (maxGridHeight != null) Modifier.heightIn(max = maxGridHeight) else Modifier.weight(1f, fill = false))
                 .fillMaxWidth().testTag("player_episode_list"),

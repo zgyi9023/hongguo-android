@@ -88,60 +88,6 @@ internal fun TvWatch(state: HongguoUiState, model: HongguoViewModel, account: Ac
 
 /* ==================== Immersive Cinema Drama Detail ==================== */
 
-/**
- * TV season browsing (same rule as Mac): tapping a season only loads and shows
- * that season's episodes; playback switches only when an episode is tapped.
- */
-private class SeasonBrowseState(
-    private val model: HongguoViewModel,
-    private val scope: kotlinx.coroutines.CoroutineScope,
-) {
-    var work by mutableStateOf<RelatedWork?>(null)
-        private set
-    var detail by mutableStateOf<DramaDetail?>(null)
-        private set
-    var loading by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-    private var job: Job? = null
-
-    fun browse(target: RelatedWork) {
-        if (work?.series?.id == target.series.id && detail != null) return
-        work = target
-        detail = null
-        error = null
-        loading = true
-        job?.cancel()
-        job = scope.launch {
-            try {
-                val loaded = model.seasonDetail(target)
-                if (work?.series?.id == target.series.id) detail = loaded
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (work?.series?.id == target.series.id) error = "这一季加载失败，再点一次重试"
-            } finally {
-                if (work?.series?.id == target.series.id) loading = false
-            }
-        }
-    }
-
-    fun clear() {
-        job?.cancel()
-        work = null
-        detail = null
-        error = null
-        loading = false
-    }
-}
-
-@Composable
-private fun rememberSeasonBrowse(model: HongguoViewModel, key: String): SeasonBrowseState {
-    val scope = rememberCoroutineScope()
-    return remember(key) { SeasonBrowseState(model, scope) }
-}
-
 @Composable
 private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val card = state.selectedCard ?: return

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,63 @@ import com.hongguo.account.AccountViewModel
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.account.protocol.RelatedWorks
 import com.hongguo.account.protocol.SeasonChoice
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * Season browsing (TV/car/phone unified rule): tapping a season only loads and
+ * shows that season's episodes; playback switches only when an episode is tapped.
+ */
+internal class SeasonBrowseState(
+    private val model: HongguoViewModel,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+) {
+    var work by mutableStateOf<RelatedWork?>(null)
+        private set
+    var detail by mutableStateOf<DramaDetail?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var job: Job? = null
+
+    fun browse(target: RelatedWork) {
+        if (work?.series?.id == target.series.id && detail != null) return
+        work = target
+        detail = null
+        error = null
+        loading = true
+        job?.cancel()
+        job = scope.launch {
+            try {
+                val loaded = model.seasonDetail(target)
+                if (work?.series?.id == target.series.id) detail = loaded
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (work?.series?.id == target.series.id) error = "这一季加载失败，再点一次重试"
+            } finally {
+                if (work?.series?.id == target.series.id) loading = false
+            }
+        }
+    }
+
+    fun clear() {
+        job?.cancel()
+        work = null
+        detail = null
+        error = null
+        loading = false
+    }
+}
+
+@Composable
+internal fun rememberSeasonBrowse(model: HongguoViewModel, key: String): SeasonBrowseState {
+    val scope = rememberCoroutineScope()
+    return remember(key) { SeasonBrowseState(model, scope) }
+}
 
 @Composable
 internal fun SeasonSelector(
