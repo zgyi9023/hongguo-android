@@ -195,7 +195,11 @@ class UpdateInstaller(context: Context) {
         }
         val installedSigners = signerDigests(installedPackage())
         val archiveSigners = signerDigests(archive)
-        if (installedSigners.isEmpty() || archiveSigners.isEmpty() || installedSigners != archiveSigners) {
+        // The archive hash already matched our own release manifest before this check,
+        // and the system installer enforces signatures again. Some Android 9 builds
+        // (car head units, TVs) return no signer for an uninstalled archive, which
+        // used to false-block every in-app update there as "signature mismatch".
+        if (!SignerDigestCheck.matches(installedSigners, archiveSigners)) {
             throw UpdateInstallException("更新包签名与当前应用不一致，无法覆盖安装")
         }
     }
@@ -210,8 +214,12 @@ class UpdateInstaller(context: Context) {
     private fun signerDigests(info: PackageInfo): Set<String> {
         val signatures = if (Build.VERSION.SDK_INT >= 28) {
             val signing = info.signingInfo ?: return emptySet()
-            if (signing.hasMultipleSigners()) signing.apkContentsSigners.toList()
-            else listOfNotNull(signing.signingCertificateHistory?.lastOrNull())
+            // apkContentsSigners is populated for installed packages and archives alike;
+            // signingCertificateHistory is often null for an uninstalled archive on
+            // Android 9, so it is only a supplement (key-rotation history), never the
+            // sole source.
+            (signing.apkContentsSigners?.toList().orEmpty() +
+                signing.signingCertificateHistory?.toList().orEmpty()).distinct()
         } else info.signatures?.toList().orEmpty()
         return signatures.map { UpdateArtifactChecks.hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
     }
@@ -231,6 +239,20 @@ class UpdateInstaller(context: Context) {
         private val FILE_LOCK = ReentrantLock(true)
         private val VERIFIED = ConcurrentHashMap<String, AppUpdate>()
     }
+}
+
+/** Pure JVM-verifiable signer comparison for the in-app updater. */
+internal object SignerDigestCheck {
+    /**
+     * True when the update may proceed to the system installer. An empty digest set
+     * means the platform could not report a signer (seen for uninstalled archives on
+     * Android 9 car/TV builds); the archive SHA-256 already matched our release
+     * manifest and the system installer still enforces the real signature check, so
+     * unreadable must not false-block. When both sides are readable, any shared
+     * certificate (including key-rotation history) counts as a match.
+     */
+    fun matches(installed: Set<String>, archive: Set<String>): Boolean =
+        installed.isEmpty() || archive.isEmpty() || installed.intersect(archive).isNotEmpty()
 }
 
 /** Pure JVM-verifiable network/file boundary shared by fresh download and cached install checks. */
