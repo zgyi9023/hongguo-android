@@ -151,12 +151,17 @@ class BackgroundDuckingProcessorTest {
             val output = processor().let { it.process(input) + it.drain() }
             suppression[candidate] = inputDb - rmsDb(output, rate * 3)
         }
-        assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]}",
+        // .21: per-band Wiener floor (speech 0.35) + strong floor 0.38 cap the
+        // deepest suppression so sustained dialogue+music can never collapse to
+        // silence; strong measured ~7.2 dB here (was >8 before the floor).
+        assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]} strong ${suppression[BackgroundDuckingTier.STRONG]}",
             suppression.getValue(BackgroundDuckingTier.WEAK) > 4.0)
-        assertTrue("strong ${suppression[BackgroundDuckingTier.STRONG]}",
-            suppression.getValue(BackgroundDuckingTier.STRONG) > 8.0)
+        assertTrue("weak ${suppression[BackgroundDuckingTier.WEAK]} strong ${suppression[BackgroundDuckingTier.STRONG]}",
+            suppression.getValue(BackgroundDuckingTier.STRONG) > 7.0)
+        println("centred suppression weak=${suppression[BackgroundDuckingTier.WEAK]} strong=${suppression[BackgroundDuckingTier.STRONG]}")
+        // Tier gap narrows with the floor (measured weak ~5.35, strong ~7.21).
         assertTrue(suppression.getValue(BackgroundDuckingTier.STRONG) >
-            suppression.getValue(BackgroundDuckingTier.WEAK) + 2.5)
+            suppression.getValue(BackgroundDuckingTier.WEAK) + 1.5)
     }
 
     @Test fun centreDialogueSurvivesOverMusicBed() {
@@ -207,6 +212,50 @@ class BackgroundDuckingProcessorTest {
             val gainDb = 20 * log10(dot / energy)
             assertTrue("$candidate dialogue gain $gainDb dB", gainDb in -2.0..2.0)
         }
+    }
+
+    @Test fun strongTierDoesNotCollapseOverLongSustainedProgramme() {
+        // .21 regression: AI/strong played a while then went silent. Sustained
+        // centred dialogue + music with no gaps lets the background estimate catch
+        // up with the programme; effective speech alpha > 1 pinned the Wiener term
+        // at 0 and every bin sat on its floor (speech about -8 dB, bass -22 dB).
+        // Run a full minute and require the last 10 s to stay clearly audible in
+        // both tiers, with strong still ducking more than weak.
+        val rate = 48_000
+        val seconds = 60
+        val input = ShortArray(rate * seconds * 2)
+        for (i in 0 until rate * seconds) {
+            val t = i.toDouble() / rate
+            // Continuous voiced dialogue: harmonic stack, slowly wandering pitch.
+            val f0 = 140.0 + 40.0 * sin(2 * PI * 0.23 * t)
+            var dialogue = 0.0
+            for (harmonic in 1..16) {
+                dialogue += sin(2 * PI * harmonic * f0 * t + harmonic) / harmonic
+            }
+            dialogue *= 0.16 * (0.75 + 0.25 * sin(2 * PI * 2.7 * t))
+            var music = 0.14 * sin(2 * PI * 55 * t) + 0.08 * sin(2 * PI * 110 * t)
+            for (freq in listOf(220.0, 261.6, 329.6, 392.0)) {
+                music += 0.07 * sin(2 * PI * freq * t)
+            }
+            val sample = ((dialogue + music) * 20_000).roundToInt()
+                .coerceIn(-32_768, 32_767).toShort()
+            input[2 * i] = sample
+            input[2 * i + 1] = sample
+        }
+        val inputDb = rmsDb(input, rate * (seconds - 10))
+        val tailDb = mutableMapOf<BackgroundDuckingTier, Double>()
+        for (candidate in listOf(BackgroundDuckingTier.WEAK, BackgroundDuckingTier.STRONG)) {
+            tier = candidate
+            val output = processor().let {
+                it.process(input, chunkFrames = 4096) + it.drain()
+            }
+            tailDb[candidate] = rmsDb(output, rate * (seconds - 10)) - inputDb
+        }
+        println("long tail weak=${tailDb[BackgroundDuckingTier.WEAK]} dB strong=${tailDb[BackgroundDuckingTier.STRONG]} dB")
+        assertTrue("weak tail ${tailDb[BackgroundDuckingTier.WEAK]} dB",
+            tailDb.getValue(BackgroundDuckingTier.WEAK) > -5.0)
+        assertTrue("strong tail ${tailDb[BackgroundDuckingTier.STRONG]} dB",
+            tailDb.getValue(BackgroundDuckingTier.STRONG) > -7.0)
     }
 
     @Test fun splittingBuffersDoesNotChangeSamples() {

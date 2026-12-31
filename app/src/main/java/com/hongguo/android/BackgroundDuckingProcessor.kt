@@ -70,6 +70,7 @@ internal class BackgroundDuckingProcessor(
     private val sideScale = FloatArray(BINS)
     private val liftScale = FloatArray(BINS)
     private val alphaScale = FloatArray(BINS)
+    private val wienerFloor = FloatArray(BINS)
     private val speechBand = BooleanArray(BINS)
 
     // FFT scratch.
@@ -108,6 +109,8 @@ internal class BackgroundDuckingProcessor(
 
     private fun resetState() {
         failed = false
+        watchdogInEnergy = 0.0; watchdogOutEnergy = 0.0; watchdogFrames = 0
+        watchdogResets = 0; watchdogCooldownHops = 0; watchdogBypassed = false
         state = State.BYPASS
         fadePosition = 0
         params = BackgroundDuckingParams.IDENTITY
@@ -122,6 +125,17 @@ internal class BackgroundDuckingProcessor(
     private var diagOutCount = 0L
 
     private var failed = false
+
+    // .21 output watchdog: if input is clearly audible but output collapses for a
+    // sustained window, the estimator has absorbed the programme itself. Reset it;
+    // repeated collapses bypass ducking for the rest of the stream (direct audio
+    // always beats silent audio). Cleared on flush/reset like other state.
+    private var watchdogInEnergy = 0.0
+    private var watchdogOutEnergy = 0.0
+    private var watchdogFrames = 0
+    private var watchdogResets = 0
+    private var watchdogCooldownHops = 0
+    private var watchdogBypassed = false
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (failed) {
@@ -167,7 +181,8 @@ internal class BackgroundDuckingProcessor(
             )
             diagOutEnergy = 0.0; diagOutCount = 0
         }
-        if (channels != 2 || (tier == BackgroundDuckingTier.OFF && state == State.BYPASS)) {
+        if (channels != 2 || (watchdogBypassed && state == State.BYPASS) ||
+            (tier == BackgroundDuckingTier.OFF && state == State.BYPASS)) {
             // Mono has no side channel to duck; off is a bulk copy with no per-sample work.
             val output = replaceOutputBuffer(inputBuffer.remaining())
             output.put(inputBuffer)
@@ -321,9 +336,18 @@ internal class BackgroundDuckingProcessor(
                 background[bin] += (if (frozen) 0.003f else 0.01f) *
                     (powerSmooth[bin] - background[bin])
             }
+            // .21: cap the estimate relative to current power and decay it slowly
+            // toward zero, so a loud passage cannot leave background >> power and
+            // pin the Wiener term at 0 through the quiet dialogue that follows.
+            // The per-band Wiener floor is the hard guarantee: speech bins can
+            // never be masked below 0.35 however long the programme sustains.
+            if (!background[bin].isFinite() || !powerSmooth[bin].isFinite()) {
+                background[bin] = 0f; powerSmooth[bin] = midPower; prevGain[bin] = 1f
+            }
+            background[bin] = minOf(background[bin] * 0.99995f, powerSmooth[bin] * 0.95f)
             val floor = (p.midFloor * midFloorScale[bin]).coerceIn(0.03f, 1f)
             val wiener = (1f - p.backgroundAlpha * alphaScale[bin] * background[bin] /
-                (powerSmooth[bin] + 1e-12f)).coerceIn(0f, 1f)
+                (powerSmooth[bin] + 1e-12f)).coerceIn(wienerFloor[bin], 1f)
             val centre = midPower / (midPower + sidePower + 1e-12f)
             val centreMask = floor + (1f - floor) * centre.pow(p.centerPower)
             val target = maxOf(floor, minOf(centreMask, floor + (1f - floor) * wiener))
@@ -364,6 +388,34 @@ internal class BackgroundDuckingProcessor(
             output.putShort(clampSample(right))
             diagOutEnergy += left * left + right * right
             diagOutCount += 2
+            val inL = frameL[i]; val inR = frameR[i]
+            watchdogInEnergy += inL * inL + inR * inR
+            watchdogOutEnergy += left * left + right * right
+        }
+        watchdogFrames += HOP
+        if (watchdogCooldownHops > 0) watchdogCooldownHops--
+        if (watchdogFrames >= WATCHDOG_WINDOW_FRAMES) {
+            val inRms = kotlin.math.sqrt(watchdogInEnergy / (2.0 * watchdogFrames))
+            val ratio = watchdogOutEnergy / maxOf(watchdogInEnergy, 1.0)
+            if (state == State.ACTIVE && watchdogCooldownHops == 0 &&
+                inRms > 800.0 && ratio < 0.04) {
+                watchdogResets++
+                android.util.Log.w(
+                    "HGDUCK",
+                    "watchdog collapse inRms=${inRms.toInt()} ratio=$ratio resets=$watchdogResets",
+                )
+                if (watchdogResets >= 3) {
+                    // Give up ducking for this stream; fade to direct audio.
+                    watchdogBypassed = true
+                    state = State.FADING_OUT
+                    fadePosition = 0
+                } else {
+                    background.fill(0f); powerSmooth.fill(0f)
+                    prevGain.fill(1f); backgroundReady = false
+                }
+                watchdogCooldownHops = WATCHDOG_COOLDOWN_HOPS
+            }
+            watchdogInEnergy = 0.0; watchdogOutEnergy = 0.0; watchdogFrames = 0
         }
         if (state == State.FADING_IN || state == State.FADING_OUT) fadePosition += HOP
         olaL.copyInto(olaL, 0, HOP, FFT_SIZE)
@@ -390,7 +442,7 @@ internal class BackgroundDuckingProcessor(
     }
 
     private fun clampSample(value: Float): Short =
-        value.roundToInt().coerceIn(-32_768, 32_767).toShort()
+        if (value.isFinite()) value.roundToInt().coerceIn(-32_768, 32_767).toShort() else 0
 
     private fun ensureBandTables(sampleRate: Int) {
         if (bandRate == sampleRate) return
@@ -412,6 +464,13 @@ internal class BackgroundDuckingProcessor(
                 speechBand[bin] -> 0.7f
                 freq < 250f -> 1.3f
                 else -> 1f
+            }
+            // .21 Wiener floors: speech protected hardest, bass/air can duck deep.
+            wienerFloor[bin] = when {
+                speechBand[bin] -> 0.35f
+                freq < 250f -> 0.05f
+                freq < 7_000f -> 0.15f
+                else -> 0.08f
             }
         }
     }
@@ -472,6 +531,9 @@ internal class BackgroundDuckingProcessor(
         const val BINS = FFT_SIZE / 2 + 1
         const val LATENCY_FRAMES = FFT_SIZE - HOP // 768 frames = 16 ms at 48 kHz
         const val FADE_FRAMES = 512
+        /** ~2 s at 48 kHz; collapse = output under -14 dB of audible input. */
+        const val WATCHDOG_WINDOW_FRAMES = 96_000
+        const val WATCHDOG_COOLDOWN_HOPS = 1_875 // ~10 s
         /** Sum of squared periodic-Hann windows at hop FFT_SIZE/4. */
         const val WOLA_NORM = 1.5f
         val WINDOW = FloatArray(FFT_SIZE) { i ->

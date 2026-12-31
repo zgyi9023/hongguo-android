@@ -84,11 +84,17 @@ internal data class BackgroundDuckingParams(
         // several dB in pauses; see BackgroundDuckingProcessorTest.
         val WEAK = BackgroundDuckingParams(0.55f, 0.50f, 1.0f, 1.10f, 0.8f)
         // .17: strong pulled further from weak now that the background tracker
-        // actually learns sustained BGM (see processor). Synthetic centred-BGM +
-        // dialogue mix: weak pause BGM about -6 dB, strong about -10.5 dB, dialogue
-        // projection about 0 dB in both, so tiers are clearly distinguishable
-        // without dialogue going hollow or overall loudness collapsing.
-        val STRONG = BackgroundDuckingParams(0.32f, 0.32f, 1.6f, 1.24f, 1.5f)
+        // actually learns sustained BGM (see processor).
+        // .21: user reported AI/strong went completely silent after playing a
+        // while. Effective speech-band alpha was 1.5*0.7=1.05 > 1, so once the
+        // background estimate caught up with sustained dialogue+music (no gaps
+        // for it to decay in), the Wiener term pinned at 0 and every bin sat on
+        // its floor: speech 0.32*1.24 lift ~= -8 dB, bass floor 0.08 ~= -22 dB.
+        // Floors raised and the processor now floors the Wiener term per band
+        // (speech 0.35) plus caps/decays the estimate, so worst-case sustained
+        // dialogue stays around -3 dB instead of collapsing; BGM in pauses is
+        // still ducked via bass/side/centre terms. See long-run regression test.
+        val STRONG = BackgroundDuckingParams(0.36f, 0.38f, 1.6f, 1.24f, 1.5f)
 
         fun forTier(tier: BackgroundDuckingTier): BackgroundDuckingParams = when (tier) {
             BackgroundDuckingTier.OFF -> IDENTITY
