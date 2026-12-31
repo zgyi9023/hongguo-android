@@ -195,18 +195,26 @@ internal fun BigScreenFeedHome(state: HongguoUiState, model: HongguoViewModel, e
                         AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
                         AndroidKeyEvent.KEYCODE_CHANNEL_UP -> if (!commentsOpen &&
                             (event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_CHANNEL_UP ||
-                                MediaCommandGate.tryAcquire(MediaCommand.NEXT))) { next(); true } else false
+                                // Car foreground but paused: do not consume wheel keys,
+                                // they belong to whichever app is actually playing (.20).
+                                ((!carMode || (!preview.paused && !preview.ended)) &&
+                                    MediaCommandGate.tryAcquire(MediaCommand.NEXT)))) { next(); true } else false
                         AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS,
                         AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> if (!commentsOpen &&
                             (event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN ||
-                                MediaCommandGate.tryAcquire(MediaCommand.PREVIOUS))) { previous(); true } else false
+                                ((!carMode || (!preview.paused && !preview.ended)) &&
+                                    MediaCommandGate.tryAcquire(MediaCommand.PREVIOUS)))) { previous(); true } else false
                         AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                         AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
                         AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
-                            if (MediaCommandGate.tryAcquire(MediaCommand.PLAY_PAUSE)) {
-                                preview.paused = !preview.paused
+                            if (carMode && (preview.paused || preview.ended)) {
+                                false
+                            } else {
+                                if (MediaCommandGate.tryAcquire(MediaCommand.PLAY_PAUSE)) {
+                                    preview.paused = !preview.paused
+                                }
+                                true
                             }
-                            true
                         }
                         else -> false
                     }

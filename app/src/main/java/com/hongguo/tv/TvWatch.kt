@@ -1047,6 +1047,15 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                 val event = key.nativeKeyEvent
                 if (panel.isNotEmpty()) return@onPreviewKeyEvent false
                 val command = event.keyCode
+                // Car foreground but paused: do not consume steering-wheel media keys,
+                // they belong to whichever app is actually playing (.20). Channel keys
+                // are a TV remote concept and keep working; TV mode is unchanged.
+                if (carMode && !playback.playWhenReady && command in listOf(
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE,
+                        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_NEXT,
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                    )
+                ) return@onPreviewKeyEvent false
                 val transport = command in listOf(
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
                     KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,

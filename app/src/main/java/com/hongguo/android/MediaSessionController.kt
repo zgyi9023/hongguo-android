@@ -107,6 +107,32 @@ internal object MediaCommandGate {
 }
 
 /**
+ * The session is only active while actually playing (.20 car fix). A paused session that
+ * stays active keeps competing for steering-wheel keys and cluster space with whichever
+ * app is really playing (real-car: 红三方 paused + 汽水音乐 playing → wheel next skipped
+ * both, cluster showed lyrics and episode stacked). Paused/stopped/background therefore
+ * deactivates the session and clears the cluster push; resuming re-activates it.
+ */
+internal fun mediaSessionShouldBeActive(info: MediaSessionInfo): Boolean = info.playing
+
+/**
+ * Transport commands are state-gated for the same reason: NEXT/PREVIOUS only switch
+ * episodes while playing, PAUSE only lands while playing and PLAY only while paused
+ * (the background service maps both to a toggle, so a stray PAUSE while paused would
+ * resume playback). STOP is always honoured. A gated-out command must not burn the
+ * dedup window, so callers check this before [MediaCommandGate.tryAcquire].
+ */
+internal fun mediaCommandAllowed(command: MediaCommand, info: MediaSessionInfo?): Boolean {
+    if (info == null) return false
+    return when (command) {
+        MediaCommand.NEXT, MediaCommand.PREVIOUS, MediaCommand.PAUSE -> info.playing
+        MediaCommand.PLAY -> !info.playing
+        MediaCommand.PLAY_PAUSE -> info.playing
+        MediaCommand.STOP -> true
+    }
+}
+
+/**
  * Throttles binder traffic: surfaces publish on every progress tick, but metadata only goes
  * out when it actually changes and playback state only on transitions, position drift
  * (seek / stall) or a slow refresh so cluster progress bars stay honest.
@@ -260,8 +286,14 @@ internal object MediaSessionController {
     }
 
     private fun dispatch(command: MediaCommand, action: (MediaSessionCallbacks) -> Unit) {
+        // State gate first: a paused session must not switch episodes, and a gated-out
+        // press must not consume the dedup window meant for the playing app.
+        if (!mediaCommandAllowed(command, activeOwner()?.info)) return
         if (!MediaCommandGate.tryAcquire(command)) return
-        mainHandler.post { activeOwner()?.callbacks?.let(action) }
+        mainHandler.post {
+            val owner = activeOwner() ?: return@post
+            if (mediaCommandAllowed(command, owner.info)) action(owner.callbacks)
+        }
     }
 
     private fun applyActive() {
@@ -281,6 +313,18 @@ internal object MediaSessionController {
             return
         }
         val info = owner.info
+        if (!mediaSessionShouldBeActive(info)) {
+            // Paused/stopped: yield the wheel keys and the cluster to whatever is really
+            // playing. Publish one paused frame, deactivate, clear the ECARX push, and
+            // reset the gate so resuming re-publishes metadata + state in full.
+            if (active.isActive) {
+                active.setPlaybackState(buildPlaybackState(info))
+                active.isActive = false
+            }
+            gate.reset()
+            appContext?.let { EcarxClusterBridge.publish(it, null) }
+            return
+        }
         // ECARX clusters ignore MediaSession; mirror to the vendor DimInteraction facade.
         appContext?.let { EcarxClusterBridge.publish(it, info) }
         requestArtwork(info.coverUrl)

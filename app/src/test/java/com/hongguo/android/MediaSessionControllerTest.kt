@@ -69,6 +69,44 @@ class MediaSessionControllerTest {
     }
 
     @Test
+    fun `session is active only while playing so a paused app yields wheel and cluster`() {
+        val playing = MediaSessionInfo(title = "剧 第1集", subtitle = "共10集", playing = true)
+        val paused = playing.copy(playing = false)
+        val bufferingToPlay = playing.copy(buffering = true)
+        assertTrue(mediaSessionShouldBeActive(playing))
+        assertTrue(mediaSessionShouldBeActive(bufferingToPlay))
+        assertFalse(mediaSessionShouldBeActive(paused))
+    }
+
+    @Test
+    fun `next and previous only switch episodes while playing`() {
+        val playing = MediaSessionInfo(title = "剧 第1集", subtitle = "共10集", playing = true)
+        val paused = playing.copy(playing = false)
+        assertTrue(mediaCommandAllowed(MediaCommand.NEXT, playing))
+        assertTrue(mediaCommandAllowed(MediaCommand.PREVIOUS, playing))
+        // The .20 car conflict: paused 红三方 must not skip when the wheel key is
+        // meant for the music app that is actually playing.
+        assertFalse(mediaCommandAllowed(MediaCommand.NEXT, paused))
+        assertFalse(mediaCommandAllowed(MediaCommand.PREVIOUS, paused))
+        assertFalse(mediaCommandAllowed(MediaCommand.NEXT, null))
+    }
+
+    @Test
+    fun `play and pause are state gated so a toggle-mapped callback cannot invert`() {
+        val playing = MediaSessionInfo(title = "剧 第1集", subtitle = "共10集", playing = true)
+        val paused = playing.copy(playing = false)
+        assertTrue(mediaCommandAllowed(MediaCommand.PAUSE, playing))
+        assertFalse(mediaCommandAllowed(MediaCommand.PAUSE, paused))
+        assertTrue(mediaCommandAllowed(MediaCommand.PLAY, paused))
+        assertFalse(mediaCommandAllowed(MediaCommand.PLAY, playing))
+        assertTrue(mediaCommandAllowed(MediaCommand.PLAY_PAUSE, playing))
+        assertFalse(mediaCommandAllowed(MediaCommand.PLAY_PAUSE, paused))
+        assertTrue(mediaCommandAllowed(MediaCommand.STOP, playing))
+        assertTrue(mediaCommandAllowed(MediaCommand.STOP, paused))
+        assertFalse(mediaCommandAllowed(MediaCommand.STOP, null))
+    }
+
+    @Test
     fun `full player owner wins over feed and service owners`() {
         val owners = listOf(
             MediaOwnerSnapshot(MediaSessionController.OWNER_BIG_SCREEN_FEED, MediaSessionController.PRIORITY_FEED, 3),
